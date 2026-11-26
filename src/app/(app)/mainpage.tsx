@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import CyclePhaseRing from "@/components/CyclePhaseRing";
+import MoonPhase from "@/components/MoonPhase";
+import SanctuaryLoading from "@/app/(app)/loading";
+import { readInstantCache, writeInstantCache } from "@/utils/sanctuaryCache";
 import { createClient } from "@/utils/supabase/client";
 import {
   format,
@@ -288,7 +291,7 @@ export default function DashboardClient() {
     {},
   );
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const today = useMemo(() => startOfDay(new Date()), []);
   const todayStr = useMemo(() => format(today, "yyyy-MM-dd"), [today]);
 
@@ -321,176 +324,232 @@ export default function DashboardClient() {
     }
   };
 
-  const loadDashboard = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-    setUserId(user.id);
+ const loadDashboard = useCallback(async () => {
 
-    const sevenDaysAgo = format(subDays(today, 7), "yyyy-MM-dd");
+   // 1. Instant paint from cache 
 
-    const [
-      { data: profile },
-      { data: recent },
-      { data: allLogs },
-      { data: journalRows },
-      { data: quotesData },
-    ] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select(
-          "display_name, cycle_length, period_length, luteal_phase_length",
-        )
-        .eq("id", user.id)
-        .maybeSingle(),
-      supabase
-        .from("daily_logs")
-        .select("*")
-        .eq("user_id", user.id)
-        .gte("log_date", sevenDaysAgo)
-        .order("log_date", { ascending: false }),
-      supabase
-        .from("daily_logs")
-        .select("log_date, is_period_start, flow")
-        .eq("user_id", user.id)
-        .lte("log_date", todayStr)
-        .order("log_date", { ascending: true }),
-      supabase
-        .from("personal_notes")
-        .select("id, title, content, entry_date, tags")
-        .eq("user_id", user.id)
-        .order("entry_date", { ascending: false })
-        .limit(1),
-      supabase.from("daily_quotes").select("quote_text").limit(25),
-    ]);
+   const cached = readInstantCache<any>(`dashboard_${todayStr}`);
+   if (cached) {
+     if (cached.userName) setUserName(cached.userName);
+     if (cached.cycleStatus) {
+       setCycleStatus({
+         ...cached.cycleStatus,
+         nextPeriod: cached.cycleStatus.nextPeriod
+           ? new Date(cached.cycleStatus.nextPeriod)
+           : null,
+         ovulation: cached.cycleStatus.ovulation
+           ? new Date(cached.cycleStatus.ovulation)
+           : null,
+         fertileStart: cached.cycleStatus.fertileStart
+           ? new Date(cached.cycleStatus.fertileStart)
+           : null,
+       });
+     }
+     setTodayLog(cached.todayLog || null);
+     if (Array.isArray(cached.recentLogs)) setRecentLogs(cached.recentLogs);
+     setLatestJournal(cached.latestJournal || null);
+     if (Array.isArray(cached.dbQuotes) && cached.dbQuotes.length > 0) {
+       setDbQuotes(cached.dbQuotes);
+     }
+     setLoading(false);
+   }
 
-    const resolvedName =
-      profile?.display_name?.trim() ||
-      user.user_metadata?.display_name ||
-      user.user_metadata?.full_name ||
-      user.email?.split("@")[0] ||
-      "there";
-    setUserName(resolvedName);
+   // 2. Refresh live data from Supabase in the background
 
-    if (quotesData && quotesData.length > 0) {
-      const validQuotes = quotesData
-        .map((q: any) => q.quote_text)
-        .filter(Boolean);
-      if (validQuotes.length > 0) setDbQuotes(validQuotes);
-    }
+   const {
+     data: { user },
+   } = await supabase.auth.getUser();
+   if (!user) {
+     setLoading(false);
+     return;
+   }
+   setUserId(user.id);
 
-    if (journalRows && journalRows.length > 0) {
-      setLatestJournal(journalRows[0]);
-    }
+   const sevenDaysAgo = format(subDays(today, 7), "yyyy-MM-dd");
 
-    if (recent) {
-      setRecentLogs(recent.filter((l) => l.log_date !== todayStr).slice(0, 5));
-      const todayData = recent.find((l) => l.log_date === todayStr);
-      setTodayLog(todayData || null);
-    }
+   const [
+     { data: profile },
+     { data: recent },
+     { data: allLogs },
+     { data: journalRows },
+     { data: quotesData },
+   ] = await Promise.all([
+     supabase
+       .from("profiles")
+       .select("display_name, cycle_length, period_length, luteal_phase_length")
+       .eq("id", user.id)
+       .maybeSingle(),
+     supabase
+       .from("daily_logs")
+       .select("*")
+       .eq("user_id", user.id)
+       .gte("log_date", sevenDaysAgo)
+       .order("log_date", { ascending: false }),
+     supabase
+       .from("daily_logs")
+       .select("log_date, is_period_start, flow")
+       .eq("user_id", user.id)
+       .lte("log_date", todayStr)
+       .order("log_date", { ascending: true }),
+     supabase
+       .from("personal_notes")
+       .select("id, title, content, entry_date, tags")
+       .eq("user_id", user.id)
+       .order("entry_date", { ascending: false })
+       .limit(1),
+     supabase.from("daily_quotes").select("quote_text").limit(40),
+   ]);
 
-    let dynamicCycle = Number(profile?.cycle_length) || 28;
-    const periodLen = Number(profile?.period_length) || 5;
-    const luteal = Number(profile?.luteal_phase_length) || 14;
+   const resolvedName =
+     profile?.display_name?.trim() ||
+     user.user_metadata?.display_name ||
+     user.user_metadata?.full_name ||
+     user.email?.split("@")[0] ||
+     "there";
+   setUserName(resolvedName);
 
-    const explicitStarts = (allLogs || []).filter(
-      (l: any) => l.is_period_start,
-    );
-    let startLogs = explicitStarts;
+   let nextQuotes: string[] = cached?.dbQuotes || [];
+   if (quotesData && quotesData.length > 0) {
+     const validQuotes = quotesData
+       .map((q: any) => q.quote_text?.trim())
+       .filter(Boolean);
 
-    if (startLogs.length === 0 && allLogs && allLogs.length > 0) {
-      const bleedLogs = allLogs.filter(
-        (l: any) =>
-          l.flow &&
-          l.flow !== "No bleeding" &&
-          l.flow !== "None" &&
-          l.flow !== "Spotting",
-      );
-      if (bleedLogs.length > 0) {
-        startLogs = [bleedLogs[bleedLogs.length - 1]];
-      }
-    }
+     for (let i = validQuotes.length - 1; i > 0; i--) {
+       const j = Math.floor(Math.random() * (i + 1));
+       [validQuotes[i], validQuotes[j]] = [validQuotes[j], validQuotes[i]];
+     }
 
-    if (startLogs && startLogs.length > 0) {
-      const startDates = startLogs.map((l: any) =>
-        startOfDay(parseISO(l.log_date)),
-      );
+     if (validQuotes.length > 0) {
+       nextQuotes = validQuotes;
+       setDbQuotes(validQuotes);
+     }
+   }
 
-      if (startDates.length >= 2) {
-        let totalDays = 0;
-        let validIntervals = 0;
-        for (let i = 1; i < startDates.length; i++) {
-          const diff = differenceInCalendarDays(
-            startDates[i],
-            startDates[i - 1],
-          );
-          if (diff >= 15 && diff <= 55) {
-            totalDays += diff;
-            validIntervals++;
-          }
-        }
-        if (validIntervals > 0) {
-          dynamicCycle = Math.round(totalDays / validIntervals);
-        }
-      }
+   const latestJournalRow =
+     journalRows && journalRows.length > 0 ? journalRows[0] : null;
+   setLatestJournal(latestJournalRow);
 
-      const lastPeriod = startDates[startDates.length - 1];
-      const currentDay = differenceInCalendarDays(today, lastPeriod) + 1;
+   const filteredRecent = recent
+     ? recent.filter((l) => l.log_date !== todayStr).slice(0, 5)
+     : [];
+   const todayData = recent
+     ? recent.find((l) => l.log_date === todayStr) || null
+     : null;
 
-      const nextExpected = addDays(lastPeriod, dynamicCycle);
-      const expectedOvulation = subDays(nextExpected, luteal);
-      const fertileStart = subDays(expectedOvulation, 5);
-      const daysUntil = differenceInCalendarDays(nextExpected, today);
+   setRecentLogs(filteredRecent);
+   setTodayLog(todayData);
 
-      let phase = "Follicular Phase";
-      if (currentDay <= periodLen) {
-        phase = "Menstrual Phase";
-      } else if (isSameDay(today, expectedOvulation)) {
-        phase = "Ovulation Day";
-      } else if (
-        isWithinInterval(today, {
-          start: fertileStart,
-          end: expectedOvulation,
-        })
-      ) {
-        phase = "Fertile Window";
-      } else if (today > expectedOvulation) {
-        phase = "Luteal Phase";
-      }
+   let dynamicCycle = Number(profile?.cycle_length) || 28;
+   const periodLen = Number(profile?.period_length) || 5;
+   const luteal = Number(profile?.luteal_phase_length) || 14;
 
-      setCycleStatus({
-        day: currentDay > 0 ? currentDay : 1,
-        dynamicCycle,
-        periodLength: periodLen,
-        lutealLength: luteal,
-        phase,
-        lastPeriodStartStr: format(lastPeriod, "MMM d, yyyy"),
-        nextPeriod: nextExpected,
-        ovulation: expectedOvulation,
-        fertileStart,
-        daysUntilPeriod: daysUntil,
-      });
-    } else {
-      setCycleStatus({
-        day: 1,
-        dynamicCycle,
-        periodLength: periodLen,
-        lutealLength: luteal,
-        phase: "Follicular Phase",
-        lastPeriodStartStr: null,
-        nextPeriod: addDays(today, dynamicCycle),
-        ovulation: subDays(addDays(today, dynamicCycle), luteal),
-        fertileStart: subDays(addDays(today, dynamicCycle), luteal + 5),
-        daysUntilPeriod: dynamicCycle,
-      });
-    }
+   const explicitStarts = (allLogs || []).filter((l: any) => l.is_period_start);
+   let startLogs = explicitStarts;
 
-    setLoading(false);
-  }, [supabase, today, todayStr]);
+   if (startLogs.length === 0 && allLogs && allLogs.length > 0) {
+     const bleedLogs = allLogs.filter(
+       (l: any) =>
+         l.flow &&
+         l.flow !== "No bleeding" &&
+         l.flow !== "None" &&
+         l.flow !== "Spotting",
+     );
+     if (bleedLogs.length > 0) {
+       startLogs = [bleedLogs[bleedLogs.length - 1]];
+     }
+   }
+
+   let nextCycleStatus = {
+     day: 1,
+     dynamicCycle,
+     periodLength: periodLen,
+     lutealLength: luteal,
+     phase: "Follicular Phase",
+     lastPeriodStartStr: null as string | null,
+     nextPeriod: addDays(today, dynamicCycle) as Date | null,
+     ovulation: subDays(addDays(today, dynamicCycle), luteal) as Date | null,
+     fertileStart: subDays(
+       addDays(today, dynamicCycle),
+       luteal + 5,
+     ) as Date | null,
+     daysUntilPeriod: dynamicCycle,
+   };
+
+   if (startLogs && startLogs.length > 0) {
+     const startDates = startLogs.map((l: any) =>
+       startOfDay(parseISO(l.log_date)),
+     );
+
+     if (startDates.length >= 2) {
+       let totalDays = 0;
+       let validIntervals = 0;
+       for (let i = 1; i < startDates.length; i++) {
+         const diff = differenceInCalendarDays(
+           startDates[i],
+           startDates[i - 1],
+         );
+         if (diff >= 15 && diff <= 55) {
+           totalDays += diff;
+           validIntervals++;
+         }
+       }
+       if (validIntervals > 0) {
+         dynamicCycle = Math.round(totalDays / validIntervals);
+       }
+     }
+
+     const lastPeriod = startDates[startDates.length - 1];
+     const currentDay = differenceInCalendarDays(today, lastPeriod) + 1;
+
+     const nextExpected = addDays(lastPeriod, dynamicCycle);
+     const expectedOvulation = subDays(nextExpected, luteal);
+     const fertileStart = subDays(expectedOvulation, 5);
+     const daysUntil = differenceInCalendarDays(nextExpected, today);
+
+     let phase = "Follicular Phase";
+     if (currentDay <= periodLen) {
+       phase = "Menstrual Phase";
+     } else if (isSameDay(today, expectedOvulation)) {
+       phase = "Ovulation Day";
+     } else if (
+       isWithinInterval(today, {
+         start: fertileStart,
+         end: expectedOvulation,
+       })
+     ) {
+       phase = "Fertile Window";
+     } else if (today > expectedOvulation) {
+       phase = "Luteal Phase";
+     }
+
+     nextCycleStatus = {
+       day: currentDay > 0 ? currentDay : 1,
+       dynamicCycle,
+       periodLength: periodLen,
+       lutealLength: luteal,
+       phase,
+       lastPeriodStartStr: format(lastPeriod, "MMM d, yyyy"),
+       nextPeriod: nextExpected,
+       ovulation: expectedOvulation,
+       fertileStart,
+       daysUntilPeriod: daysUntil,
+     };
+   }
+
+   setCycleStatus(nextCycleStatus);
+   setLoading(false);
+
+   // 3. Save fresh snapshot to instant cache for the next visit
+
+   writeInstantCache(`dashboard_${todayStr}`, {
+     userName: resolvedName,
+     cycleStatus: nextCycleStatus,
+     todayLog: todayData,
+     recentLogs: filteredRecent,
+     latestJournal: latestJournalRow,
+     dbQuotes: nextQuotes,
+   });
+ }, [supabase, today, todayStr]);
 
   useEffect(() => {
     loadDashboard();
@@ -602,15 +661,13 @@ export default function DashboardClient() {
     PHASE_CONCIERGE[cycleStatus.phase] || PHASE_CONCIERGE["Follicular Phase"];
 
   const whisperPool = useMemo(() => {
-    return [...activeGuide.whispers, ...dbQuotes];
+    return dbQuotes.length > 0
+      ? [...dbQuotes, ...activeGuide.whispers]
+      : activeGuide.whispers;
   }, [activeGuide.whispers, dbQuotes]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-[420px]">
-        <Loader2 className="w-7 h-7 animate-spin text-[#d990a8]" />
-      </div>
-    );
+    return <SanctuaryLoading />;
   }
 
   const safeCycleDay = Math.max(
@@ -637,7 +694,9 @@ export default function DashboardClient() {
 
   return (
     <div className="animate-in fade-in duration-300 max-w-[1280px] mx-auto pb-16 text-ink space-y-6">
+   
       {/* 1. BESPOKE EDITORIAL MASTHEAD & PHASE-SYNCED SANCTUARY WHISPER */}
+
       <section className="bg-white border border-line rounded-[28px] p-6 sm:p-8 shadow-soft">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           <div className="lg:col-span-7">
@@ -707,6 +766,7 @@ export default function DashboardClient() {
       </section>
 
       {/* 2. UNIFIED ARCHITECTURAL INSTRUMENT & DAILY CHECK-IN LEDGER */}
+
       <section className="bg-white border border-line rounded-[28px] shadow-soft overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
           <div className="lg:col-span-8 p-6 sm:p-8 flex flex-col justify-between">
@@ -779,45 +839,40 @@ export default function DashboardClient() {
                   />
                 </div>
               ) : (
-                <>
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-6 mb-8">
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted mb-1">
-                        Current Cycle Position
-                      </div>
-                      <div className="flex items-baseline gap-3">
-                        <span
-                          style={{
-                            fontFamily:
-                              "'Georgia', 'Cambria', 'Times New Roman', serif",
-                          }}
-                          className="text-[54px] sm:text-[64px] font-normal text-ink leading-none tracking-tight tabular-nums"
-                        >
-                          Day {safeCycleDay}
-                        </span>
-                        <span className="text-[16px] font-semibold text-muted tabular-nums">
-                          of {cycleStatus.dynamicCycle}
-                        </span>
-                      </div>
+                <div className="flex flex-col md:flex-row justify-between items-stretch md:items-center gap-6 mb-7">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-start sm:items-center justify-between sm:justify-start gap-4 sm:gap-6">
+                      <div className="shrink-0">
+                        <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted mb-1">
+                          Current Cycle Position
+                        </div>
+                        <div className="flex items-baseline gap-2.5">
+                          <span
+                            style={{
+                              fontFamily:
+                                "'Georgia', 'Cambria', 'Times New Roman', serif",
+                            }}
+                            className="text-[48px] sm:text-[58px] font-normal text-ink leading-none tracking-tight tabular-nums"
+                          >
+                            Day {safeCycleDay}
+                          </span>
+                          <span className="text-[15px] font-semibold text-muted tabular-nums">
+                            of {cycleStatus.dynamicCycle}
+                          </span>
+                        </div>
 
-                      <div className="flex items-center gap-2 mt-3">
-                        <Activity
-                          className="w-4 h-4 text-[#a55f78]"
-                          strokeWidth={1.75}
-                        />
-                        <span className="text-[15px] font-bold text-[#a55f78] tracking-tight">
-                          {cycleStatus.phase}
-                        </span>
+                        <div className="flex items-center gap-2 mt-2.5">
+                          <Activity
+                            className="w-4 h-4 text-[#a55f78]"
+                            strokeWidth={1.75}
+                          />
+                          <span className="text-[14.5px] font-bold text-[#a55f78] tracking-tight">
+                            {cycleStatus.phase}
+                          </span>
+                        </div>
                       </div>
-
-                      <p className="text-[13px] text-muted mt-2.5 max-w-[490px] leading-relaxed">
-                        {activeGuide.tagline}
-                      </p>
-                    </div>
-
-                    <div className="sm:text-right shrink-0 w-full sm:w-auto">
-                      <div className="p-5 rounded-2xl bg-[#fcf9fa] border border-line min-w-[185px]">
-                        <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted mb-1.5">
+                      <div className="px-4 py-3.5 rounded-2xl bg-[#fcf9fa] border border-line min-w-[162px] sm:min-w-[172px]">
+                        <div className="text-[9.5px] font-bold uppercase tracking-[0.15em] text-muted mb-1">
                           Next Moonday Window
                         </div>
                         <div
@@ -825,7 +880,7 @@ export default function DashboardClient() {
                             fontFamily:
                               "'Georgia', 'Cambria', 'Times New Roman', serif",
                           }}
-                          className="text-[28px] font-normal text-ink leading-none tabular-nums"
+                          className="text-[24px] sm:text-[26px] font-normal text-ink leading-none tabular-nums"
                         >
                           {cycleStatus.daysUntilPeriod > 0
                             ? `${cycleStatus.daysUntilPeriod} Days`
@@ -833,15 +888,29 @@ export default function DashboardClient() {
                               ? "Expected Today"
                               : `${Math.abs(cycleStatus.daysUntilPeriod)}d Past`}
                         </div>
-                        <div className="text-[11px] font-semibold text-[#a55f78] mt-2 tabular-nums">
+                        <div className="text-[11px] font-semibold text-[#a55f78] mt-1.5 tabular-nums">
                           {cycleStatus.nextPeriod
                             ? `Est. ${format(cycleStatus.nextPeriod, "MMMM d")}`
                             : "Log start date to project"}
                         </div>
                       </div>
                     </div>
+
+                    <p className="text-[13px] text-muted mt-3.5 max-w-[490px] leading-relaxed">
+                      {activeGuide.tagline}
+                    </p>
                   </div>
-                </>
+                  <div className="shrink-0 flex justify-center md:justify-end">
+                    <MoonPhase
+                      currentCycleDay={safeCycleDay}
+                      cycleLength={cycleStatus.dynamicCycle}
+                      periodLength={cycleStatus.periodLength}
+                      lutealLength={cycleStatus.lutealLength}
+                      size="md"
+                      className="w-full sm:w-auto min-w-[196px]"
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
@@ -929,7 +998,7 @@ export default function DashboardClient() {
           </div>
 
           {/* RIGHT 4 COLUMNS: CONNECTED DAILY CHECK-IN LEDGER */}
-          
+
           <div className="lg:col-span-4 p-6 sm:p-8 bg-[#fcf9fa] flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2 pb-4 mb-5 border-b border-line/80">
@@ -1278,6 +1347,7 @@ export default function DashboardClient() {
       </div>
 
       {/* 4. RECENT 7-DAY CLINICAL LEDGER & SANCTUARY DIRECTORY */}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-8 bg-white border border-line rounded-[28px] p-7 sm:p-9 shadow-soft flex flex-col justify-between">
           <div>
@@ -1387,6 +1457,7 @@ export default function DashboardClient() {
         </div>
 
         {/* Right 4 Columns: Sanctuary Directory */}
+        
         <div className="lg:col-span-4 bg-white border border-line rounded-[28px] p-7 sm:p-9 shadow-soft flex flex-col justify-between">
           <div>
             <div className="pb-5 mb-6 border-b border-line/70">

@@ -18,7 +18,9 @@ export async function createClient() {
               cookieStore.set(name, value, options),
             );
           } catch {
+            
             // Ignored when called from Server Components
+
           }
         },
       },

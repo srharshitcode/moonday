@@ -1,4 +1,5 @@
 import React from "react";
+import SessionSync from "@/components/SessionSync";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
 import AppLockWrapper from "@/components/AppLockWrapper";
@@ -16,13 +17,17 @@ export default async function AppLayout({
   } = await supabase.auth.getUser();
 
   let displayName = "there";
+  let initialReminder: string | undefined;
 
   if (user) {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("display_name")
-      .eq("id", user.id)
-      .maybeSingle();
+    const [{ data: profile }, { count }] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("display_name")
+        .eq("id", user.id)
+        .maybeSingle(),
+      supabase.from("daily_quotes").select("*", { count: "exact", head: true }),
+    ]);
 
     displayName =
       profile?.display_name?.trim() ||
@@ -30,14 +35,33 @@ export default async function AppLayout({
       user.user_metadata?.full_name ||
       user.email?.split("@")[0] ||
       "there";
+
+    if (typeof count === "number" && count > 0) {
+      const randomOffset = Math.floor(Math.random() * count);
+      const { data: quoteRow } = await supabase
+        .from("daily_quotes")
+        .select("quote_text")
+        .range(randomOffset, randomOffset)
+        .maybeSingle();
+
+      if (quoteRow?.quote_text?.trim()) {
+        initialReminder = quoteRow.quote_text.trim();
+      }
+    }
   }
 
   return (
     <AppLockWrapper>
-      <AppNavigationShell userName={displayName}>{children}</AppNavigationShell>
+      {user && <SessionSync />}
+      <AppNavigationShell
+        userName={displayName}
+        gentleReminderText={initialReminder}
+      >
+        {children}
+      </AppNavigationShell>
 
       {/* BEAUTIFUL ULTRA-MODERN COPYRIGHT BADGE (CO-CREATORS) */}
-      
+
       <div className="fixed bottom-20 right-3 md:bottom-4 md:right-5 z-50 pointer-events-none select-none print:hidden scale-90 md:scale-100 origin-bottom-right">
         <div className="flex items-center gap-2.5 px-3.5 py-1.5 md:px-4 md:py-2 bg-white/75 backdrop-blur-xl border border-[#f4c2c2]/60 rounded-full shadow-[0_8px_30px_rgb(0,0,0,0.06)] text-[10px] md:text-[11px] font-bold text-[#826f79]">
           <span className="flex items-center justify-center w-[18px] h-[18px] md:w-[22px] md:h-[22px] rounded-full bg-gradient-to-tr from-[#d990a8] to-[#f4c2c2] text-white text-[10px] md:text-[12px] leading-none shadow-sm">

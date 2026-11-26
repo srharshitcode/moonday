@@ -58,6 +58,9 @@ interface MobileDrawerGroup {
   items: MobileDrawerItem[];
 }
 
+const DEFAULT_GENTLE_REMINDER =
+  "It is completely normal to crave more food before your moonday. Your metabolic rate naturally rises in the luteal phase.";
+
 export const MoonDayBrandLogo = ({
   className = "w-7 h-7",
 }: {
@@ -100,7 +103,6 @@ const DESKTOP_NAV_GROUPS: DesktopNavGroup[] = [
         href: "/log",
         icon: PenLine,
       },
-
       { id: "calendar", label: "Calendar", href: "/calendar", icon: Calendar },
       {
         id: "history",
@@ -110,7 +112,6 @@ const DESKTOP_NAV_GROUPS: DesktopNavGroup[] = [
       },
     ],
   },
-
   {
     groupLabel: "Clinical & Insights",
     items: [
@@ -136,7 +137,6 @@ const DESKTOP_NAV_GROUPS: DesktopNavGroup[] = [
       },
     ],
   },
-
   {
     groupLabel: "Personal Sanctuary",
     items: [
@@ -146,14 +146,12 @@ const DESKTOP_NAV_GROUPS: DesktopNavGroup[] = [
         href: "/journal",
         icon: Heart,
       },
-
       {
         id: "pomodoro",
         label: "Pomodoro Focus",
         href: "/pomodoro",
         icon: Timer,
       },
-
       {
         id: "notes",
         label: "Private Notes",
@@ -190,7 +188,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         altHref: "/cycle-insights",
         icon: PieChart,
       },
-
       {
         id: "reports",
         label: "Reports",
@@ -198,7 +195,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/reports",
         icon: BarChart3,
       },
-
       {
         id: "medical-report",
         label: "Medical Report",
@@ -206,7 +202,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/medical-report",
         icon: FileText,
       },
-
       {
         id: "education",
         label: "Education",
@@ -214,7 +209,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/education",
         icon: BookOpen,
       },
-
     ],
   },
   {
@@ -227,7 +221,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/pomodoro",
         icon: Timer,
       },
-
       {
         id: "history",
         label: "History & Search",
@@ -235,7 +228,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/history",
         icon: Search,
       },
-
       {
         id: "notes",
         label: "Private Notes",
@@ -244,7 +236,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         altHref: "/private-notes",
         icon: Cloud,
       },
-
       {
         id: "self-care",
         label: "Self-Care",
@@ -252,7 +243,6 @@ const MOBILE_DRAWER_GROUPS: MobileDrawerGroup[] = [
         href: "/self-care",
         icon: Coffee,
       },
-
       {
         id: "reminders",
         label: "Reminders",
@@ -268,7 +258,7 @@ const PRIMARY_MOBILE_IDS = ["dashboard", "calendar", "log", "journal"];
 
 export default function AppNavigationShell({
   userName = "there",
-  gentleReminderText = "It is completely normal to crave more food before your moonday. Your metabolic rate naturally rises in the luteal phase.",
+  gentleReminderText,
   children,
 }: {
   userName?: string;
@@ -277,9 +267,12 @@ export default function AppNavigationShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [liveUserName, setLiveUserName] = useState(userName);
+  const [liveReminder, setLiveReminder] = useState(
+    gentleReminderText?.trim() || DEFAULT_GENTLE_REMINDER,
+  );
   const [privacyBlurActive, setPrivacyBlurActive] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -290,6 +283,63 @@ export default function AppNavigationShell({
       setLiveUserName(userName);
     }
   }, [userName]);
+
+  useEffect(() => {
+    if (gentleReminderText?.trim()) {
+      setLiveReminder(gentleReminderText.trim());
+    }
+  }, [gentleReminderText]);
+
+  const fetchInitialQuote = useCallback(async () => {
+    try {
+      const { count, error: countError } = await supabase
+        .from("daily_quotes")
+        .select("*", { count: "exact", head: true });
+
+      if (!countError && typeof count === "number" && count > 0) {
+        const randomOffset = Math.floor(Math.random() * count);
+        const { data, error } = await supabase
+          .from("daily_quotes")
+          .select("quote_text")
+          .range(randomOffset, randomOffset)
+          .maybeSingle();
+
+        if (!error && data?.quote_text?.trim()) {
+          setLiveReminder(data.quote_text.trim());
+          return;
+        }
+      }
+
+      // Fallback batch if exact count is unavailable
+      
+      const { data: fallbackRows } = await supabase
+        .from("daily_quotes")
+        .select("quote_text")
+        .limit(50);
+
+      if (fallbackRows && fallbackRows.length > 0) {
+        const validQuotes = fallbackRows
+          .map((row: { quote_text?: string | null }) => row.quote_text?.trim())
+          .filter((text): text is string => Boolean(text));
+
+        if (validQuotes.length > 0) {
+          const randomIndex = Math.floor(Math.random() * validQuotes.length);
+          setLiveReminder(validQuotes[randomIndex]);
+        }
+      }
+
+    } catch {
+
+      // Retain existing quote gracefully when offline
+
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    if (!gentleReminderText?.trim()) {
+      fetchInitialQuote();
+    }
+  }, [gentleReminderText, fetchInitialQuote]);
 
   const syncDisplayNameFromProfile = useCallback(async () => {
     try {
@@ -358,6 +408,18 @@ export default function AppNavigationShell({
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
+      await fetch("/api/session-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          state: "close",
+          route: pathname || "/",
+          elapsed: 0,
+          detail: "sign_out",
+        }),
+        keepalive: true,
+      }).catch(() => {});
+
       await supabase.auth.signOut();
       router.push("/login");
       router.refresh();
@@ -402,8 +464,11 @@ export default function AppNavigationShell({
     !PRIMARY_MOBILE_IDS.includes(activeNavId);
 
   return (
+
     <div className="min-h-screen bg-[#FAF7F8] text-ink flex flex-col md:flex-row">
+
       {/* 1. DESKTOP EDITORIAL SIDEBAR */}
+
       <aside className="hidden md:flex md:w-[264px] shrink-0 bg-white border-r border-line flex-col justify-between p-5 select-none print:hidden sticky top-0 h-screen overflow-y-auto custom-scrollbar">
         <div>
           <Link
@@ -472,7 +537,7 @@ export default function AppNavigationShell({
               <span>A gentle reminder</span>
             </div>
             <p className="text-[11.5px] text-[#66545f] leading-relaxed">
-              {gentleReminderText}
+              {liveReminder}
             </p>
           </div>
 
@@ -489,6 +554,7 @@ export default function AppNavigationShell({
       </aside>
 
       {/* 2. MAIN CONTENT COLUMN + TOP SANCTUARY BAR */}
+
       <div className="flex-1 flex flex-col min-w-0 pb-24 md:pb-0">
         <header className="bg-white/90 backdrop-blur-md border-b border-line px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
@@ -588,7 +654,7 @@ export default function AppNavigationShell({
                     Explore MoonDay Spaces
                   </span>
                   <span className="text-[11px] text-muted block mt-0.5">
-                    Clinical reports, insights & personal sanctuary
+                    Clinical reports, insights &amp; personal sanctuary
                   </span>
                 </div>
               </div>
@@ -689,7 +755,7 @@ export default function AppNavigationShell({
                 <strong className="text-[#a55f78] font-bold">
                   Gentle reminder:{" "}
                 </strong>
-                {gentleReminderText}
+                {liveReminder}
               </p>
             </div>
           </div>
@@ -697,6 +763,7 @@ export default function AppNavigationShell({
       )}
 
       {/* 4. MOBILE FROSTED-GLASS BOTTOM NAVIGATION BAR */}
+
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-[70] bg-white/95 backdrop-blur-md border-t border-line px-2 py-1.5 flex items-center justify-around print:hidden shadow-[0_-4px_24px_rgba(0,0,0,0.04)]">
         <Link
           href="/"

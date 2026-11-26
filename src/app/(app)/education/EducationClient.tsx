@@ -214,7 +214,7 @@ export default function EducationClient() {
   );
 
 
-  // Fetch lightweight total count (headers only — zero content exposed)
+  // Fetch lightweight total count 
 
 
   useEffect(() => {
@@ -238,7 +238,7 @@ export default function EducationClient() {
   }, [supabase]);
 
 
-  // Load Teen library immediately; load Adult / Relationship only after unlock
+  // Load Teen library immediately; 
 
 
   useEffect(() => {
@@ -288,7 +288,6 @@ export default function EducationClient() {
   };
 
 
-  // CRITICAL SECURITY: Never expose or search restricted libraries while locked
 
 
   const activeDataset = libraries[activeTab];

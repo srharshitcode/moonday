@@ -1,11 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { only } from "node:test";
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
   if (
     pathname.startsWith("/api/push") ||
+    pathname.startsWith("/api/session-sync") ||
     pathname.startsWith("/moonday-sw.js") ||
     pathname.startsWith("/sw.js")
   ) {
@@ -15,6 +17,11 @@ export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });
+
+
+  // client = supabaseResponse = NextResponse.next({
+  // const supabase = handleServerClient(request, supabaseResponse);
+  // client(supabaseResponse(/api/push))
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -43,6 +50,7 @@ export async function updateSession(request: NextRequest) {
       },
     },
   );
+
 
   const isPublicRoute =
     pathname.startsWith("/login") ||
@@ -89,6 +97,13 @@ export async function updateSession(request: NextRequest) {
     url.pathname = "/";
     return NextResponse.redirect(url);
   }
+  
 
   return supabaseResponse;
 }
+
+
+
+
+
+

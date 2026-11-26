@@ -67,11 +67,14 @@ export default function CalendarPage() {
   };
 
   // --- BULLETPROOF ENGINE ---
+
   const ovulationDays = new Set<string>();
   const fertileDays = new Set<string>();
 
   logs.forEach((log) => {
+
     // Explicit true check
+
     if (log.is_period_start === true && log.log_date) {
       const [year, month, day] = log.log_date.split("-").map(Number);
       const startDate = new Date(year, month - 1, day, 12, 0, 0);
@@ -80,6 +83,7 @@ export default function CalendarPage() {
       const luteal = parseInt(profile.luteal_length as any) || 14;
 
       // 1. Backward Calculation
+
       const pastOvulation = subDays(startDate, luteal);
       ovulationDays.add(format(pastOvulation, "yyyy-MM-dd"));
       for (let i = 1; i <= 5; i++) {
@@ -87,6 +91,7 @@ export default function CalendarPage() {
       }
 
       // 2. Forward Calculation
+
       const nextExpectedPeriod = addDays(startDate, cycle);
       const futureOvulation = subDays(nextExpectedPeriod, luteal);
       ovulationDays.add(format(futureOvulation, "yyyy-MM-dd"));
@@ -225,6 +230,7 @@ export default function CalendarPage() {
                   )}
 
                   {/* Explicit Text Label so you can physically see the math engine working */}
+                  
                   {!dayLog && fertilityStatus === "ovulation" && (
                     <span className="text-[8px] md:text-[9px] font-extrabold text-blue-700 bg-white/70 px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1">
                       <Sparkles className="w-2 h-2" /> OVULATE

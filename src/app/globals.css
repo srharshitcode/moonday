@@ -16,31 +16,32 @@
   --shadow-soft: 0 8px 28px rgba(72, 46, 58, 0.06);
 }
 
-/* =========================================================
-   BUTTERY-SMOOTH GLOBAL SCROLLING & SILK SCROLLBARS
-========================================================= */
+
+
+:root {
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-apple-spring: cubic-bezier(0.16, 1, 0.3, 1);
+}
 
 html {
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   scroll-padding-top: 24px;
 }
 
-/* =========================================================
-1. EYE-COMFORT LIGHT MODE 
-========================================================= */
 :root,
 html:not(.dark) {
-  --bg: #eae2e6;       /* Warm antique cashmere canvas (zero white glare) */
-  --surface: #f4eef1;  /* Soft silk-parchment card surface */
-  --ink: #2b2126;      /* Deep espresso-plum primary ink */
-  --muted: #68555f;    /* High-legibility warm taupe secondary ink */
-  --pink: #ba748c;     /* Velvet rose accent */
-  --pink2: #ecdbe1;    /* Muted antique blush tint */
-  --line: #d6c8cf;     /* Warm architectural hairline border */
+  --bg: #eae2e6;       
+  --surface: #f4eef1;  
+  --ink: #2b2126;      
+  --muted: #68555f;    
+  --pink: #ba748c;     
+  --pink2: #ecdbe1;    
+  --line: #d6c8cf;     
 
-  /* Native Tailwind v4 Token Overrides */
+
   --color-white: #f4eef1;
   --color-slate-50: #e6dde2;
   --color-slate-100: #dfd4da;
@@ -58,9 +59,10 @@ body {
   background-color: var(--bg) !important;
   color: var(--ink) !important;
   font-family: "Inter", system-ui, -apple-system, sans-serif;
+  overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 0.25s var(--ease-apple), color 0.25s var(--ease-apple);
 }
 
 ::selection {
@@ -75,7 +77,21 @@ textarea {
   font: inherit;
 }
 
-/* Light Mode Surface & Border Interceptors */
+button,
+a,
+[role="button"],
+input,
+select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:active:not(:disabled),
+a[class*="rounded"]:active {
+  scale: 0.985;
+}
+
+
 html:not(.dark) [class*="bg-[#FAF7F8]"],
 html:not(.dark) [class*="bg-[#faf7f8]"],
 html:not(.dark) [class*="bg-[#fafafc]"],
@@ -148,22 +164,22 @@ html:not(.dark) [class*="text-[#a35f78]"] {
   color: #8f4c64 !important;
 }
 
-html:not(.dark) input:not([type="color"]):not([type="date"]):not([type="range"]),
-html:not(.dark) textarea,
+html:not(.dark) input:not([type="color"]):not([type="date"]):not([type="range"]):not(.bg-transparent):not(.pomo-task-input),
+html:not(.dark) textarea:not(.bg-transparent),
 html:not(.dark) select:not(.bg-transparent) {
   background-color: #ece3e8 !important;
   color: #2b2126 !important;
   border-color: #d6c8cf !important;
 }
 
-html:not(.dark) input:not([type="color"]):not([type="date"]):not([type="range"]):focus,
-html:not(.dark) textarea:focus,
+html:not(.dark) input:not([type="color"]):not([type="date"]):not([type="range"]):not(.bg-transparent):not(.pomo-task-input):focus,
+html:not(.dark) textarea:not(.bg-transparent):focus,
 html:not(.dark) select:not(.bg-transparent):focus {
   background-color: #f7f2f4 !important;
   border-color: #ba748c !important;
 }
 
-/* Light Mode Custom Silk Scrollbars */
+
 html:not(.dark) ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -185,17 +201,15 @@ html:not(.dark) ::-webkit-scrollbar-thumb:hover {
 }
 
 
-
 html.dark {
-  --bg: #1b1518;       /* Deep velvet mulberry-espresso canvas (never pure black) */
-  --surface: #241c20;  /* Warm cocoa-plum primary card surface */
-  --ink: #f6eff2;      /* Soft silk-ivory primary typography */
-  --muted: #b8a3ad;    /* Warm cashmere-mauve secondary typography */
-  --pink: #dfa0b5;     /* Luminous cameo rose accent */
-  --pink2: #39262f;    /* Rich damask rose-plum highlight surface */
-  --line: #3b2e35;     /* Tailored warm plum-taupe hairline border */
+  --bg: #1b1518;       
+  --surface: #241c20;
+  --ink: #f6eff2;      
+  --muted: #b8a3ad;   
+  --pink: #dfa0b5;     
+  --pink2: #39262f;    
+  --line: #3b2e35;     
 
-  /* Native Tailwind v4 Token Overrides for Dark Mode */
   --color-white: #241c20;
   --color-slate-50: #2e2429;
   --color-slate-100: #34292f;
@@ -213,8 +227,6 @@ html.dark {
   color-scheme: dark;
 }
 
-/* 1. Root Velvet Mulberry Canvas */
-
 html.dark body,
 html.dark .bg-background,
 html.dark [class*="bg-[#FAF7F8]"],
@@ -224,8 +236,6 @@ html.dark [class*="bg-[#fafafc]"] {
   color: #f6eff2 !important;
 }
 
-/* 2. Primary Cocoa-Plum Cards with Warm Satin Sheen */
-
 html.dark .bg-white,
 html.dark .bg-surface {
   background-color: #241c20 !important;
@@ -234,15 +244,11 @@ html.dark .bg-surface {
     0 12px 30px -10px rgba(12, 7, 10, 0.36) !important;
 }
 
-/* 3. Frosted Mulberry Glass Navigation & Headers */
-
 html.dark [class*="bg-white/"] {
   background-color: rgba(36, 28, 32, 0.88) !important;
   backdrop-filter: blur(16px) saturate(135%) !important;
   box-shadow: inset 0 1px 0 0 rgba(255, 235, 242, 0.07) !important;
 }
-
-/* 4. Elevated Warm Truffle Inner Wells, Toolbars & Secondary Panels */
 
 html.dark .bg-slate-50,
 html.dark .bg-slate-100,
@@ -255,7 +261,6 @@ html.dark .bg-slate-200 {
   background-color: #382c32 !important;
 }
 
-/* 5. Warm Damask Rose Badges, Active Tabs & Whisper Cards */
 
 html.dark [class*="bg-[#fff0f3]"],
 html.dark [class*="bg-[#fbeaf0]"] {
@@ -267,7 +272,6 @@ html.dark [class*="bg-[#FBF3F6]"] {
   background-color: #33222a !important;
 }
 
-/* 6. Login & Hero Gradients in Dark Mode */
 
 html.dark .from-\[\#fff0f3\] {
   --tw-gradient-from: #35232b !important;
@@ -278,8 +282,6 @@ html.dark .via-\[\#fff8fa\] {
 html.dark .to-\[\#fafafc\] {
   --tw-gradient-to: #1b1518 !important;
 }
-
-/* 7. Warm Plum-Taupe 1px Hairline Borders & Cockpit Grid Dividers */
 
 html.dark [class*="border-line"],
 html.dark [class*="border-[#fbeaf0]"],
@@ -293,8 +295,6 @@ html.dark [class*="divide-line"] > :not([hidden]) ~ :not([hidden]) {
   border-color: #3b2e35 !important;
 }
 
-/* Rose-Quartz Borders for Active Cards & Callouts */
-
 html.dark [class*="border-[#f4c2c2]"] {
   border-color: #573a47 !important;
 }
@@ -302,8 +302,6 @@ html.dark [class*="border-[#f4c2c2]"] {
 html.dark [class*="border-[#d990a8]"] {
   border-color: #8c586d !important;
 }
-
-/* 8. Silk-Ivory Primary Ink & Cashmere-Mauve Secondary Ink */
 
 html.dark .text-ink,
 html.dark .text-black,
@@ -323,7 +321,6 @@ html.dark .text-slate-700 {
   color: #b8a3ad !important;
 }
 
-/* 9. Cameo Rose Accent Typography */
 
 html.dark [class*="text-[#a55f78]"],
 html.dark [class*="text-[#a35f78]"],
@@ -335,18 +332,16 @@ html.dark [class*="text-[#d990a8]"] {
   color: #e4a1b7 !important;
 }
 
-/* 10. Warm Recessed Form Inputs, Textareas & Selects (Never Pitch Black) */
-
-html.dark input:not([type="color"]):not([type="date"]):not([type="range"]),
-html.dark textarea,
+html.dark input:not([type="color"]):not([type="date"]):not([type="range"]):not(.bg-transparent):not(.pomo-task-input),
+html.dark textarea:not(.bg-transparent),
 html.dark select:not(.bg-transparent) {
   background-color: #1e171b !important;
   color: #f6eff2 !important;
   border-color: #3e3038 !important;
 }
 
-html.dark input:not([type="color"]):not([type="date"]):not([type="range"]):focus,
-html.dark textarea:focus,
+html.dark input:not([type="color"]):not([type="date"]):not([type="range"]):not(.bg-transparent):not(.pomo-task-input):focus,
+html.dark textarea:not(.bg-transparent):focus,
 html.dark select:not(.bg-transparent):focus {
   background-color: #261e23 !important;
   border-color: #dfa0b5 !important;
@@ -358,7 +353,6 @@ html.dark textarea::placeholder {
   color: #87737d !important;
 }
 
-/* 11. Interactive Hover States */
 
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-100:hover,
@@ -371,8 +365,6 @@ html.dark [class*="hover:bg-[#fff0f3]"]:hover,
 html.dark [class*="hover:bg-[#fff8fa]"]:hover {
   background-color: #442d38 !important;
 }
-
-/* 12. Burnished Rosewood Buttons with Crisp Silk-Ivory Text */
 
 html.dark [class*="bg-[#a55f78]"] {
   background-color: #9e5871 !important;
@@ -401,8 +393,6 @@ html.dark .hover\:bg-black:hover {
   background-color: #c47690 !important;
 }
 
-/* Dark Mode Velvet Nocturne Custom Scrollbars */
-
 html.dark ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -421,4 +411,126 @@ html.dark ::-webkit-scrollbar-thumb {
 
 html.dark ::-webkit-scrollbar-thumb:hover {
   background: #b56982;
+}
+
+
+@keyframes moondayPageEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.moonday-page-enter {
+  animation: moondayPageEnter 180ms var(--ease-apple);
+}
+
+@keyframes moondayShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.moonday-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(217, 144, 168, 0.08) 25%,
+    rgba(217, 144, 168, 0.18) 50%,
+    rgba(217, 144, 168, 0.08) 75%
+  );
+  background-size: 200% 100%;
+  animation: moondayShimmer 1.4s var(--ease-apple) infinite;
+}
+
+html.dark .moonday-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(223, 160, 181, 0.06) 25%,
+    rgba(223, 160, 181, 0.16) 50%,
+    rgba(223, 160, 181, 0.06) 75%
+  );
+  background-size: 200% 100%;
+}
+
+.moonday-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+@keyframes moondayOrbitSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes moondayOrbitReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes moondayHaloPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes moondaySilkSweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+.moonday-orbit-slow {
+  animation: moondayOrbitSlow 14s linear infinite;
+}
+
+.moonday-orbit-reverse {
+  animation: moondayOrbitReverse 8s linear infinite;
+}
+
+.moonday-halo-pulse {
+  animation: moondayHaloPulse 3.6s var(--ease-apple) infinite;
+}
+
+.moonday-silk-sweep {
+  animation: moondaySilkSweep 1.5s var(--ease-apple) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .moonday-page-enter,
+  .moonday-shimmer,
+  .moonday-orbit-slow,
+  .moonday-orbit-reverse,
+  .moonday-halo-pulse,
+  .moonday-silk-sweep {
+    animation: none !important;
+  }
+  button:active:not(:disabled),
+  a[class*="rounded"]:active {
+    scale: 1;
+  }
 }

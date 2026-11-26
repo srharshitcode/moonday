@@ -44,9 +44,63 @@ import {
   RemoveFormatting,
 } from "lucide-react";
 
-
 const LOCAL_NOTES_KEY = "moonday_partner_notes";
+const LOCAL_ACTIVITY_KEY = "moonday_activity_entries";
+const LOCAL_INTIMACY_KEY = "moonday_intimacy_entries";
 
+interface LocalActivityRecord {
+  activities: string[];
+  duration: string;
+  intensity: string;
+}
+
+interface LocalIntimacyRecord {
+  activities: string[];
+  libido: string;
+  orgasm: boolean | null;
+}
+
+function stripHtmlToPlainText(html: string): string {
+  if (!html) return "";
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\u200B/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeRichHtml(html: string): string | null {
+  return stripHtmlToPlainText(html) ? html.trim() : null;
+}
+
+function parseStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => String(item).trim())
+      .filter((item) => Boolean(item));
+  }
+  if (typeof val === "string") {
+    const cleaned = val.replace(/^\{|\}$/g, "").trim();
+    if (!cleaned) return [];
+    return cleaned
+      .split(",")
+      .map((s) => s.replace(/^["']|["']$/g, "").trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function appendItemToRichHtml(currentHtml: string, item: string): string {
+  if (!stripHtmlToPlainText(currentHtml)) {
+    return item;
+  }
+  const trimmed = currentHtml.trim();
+  if (/(<\/(?:p|div|span)>)$/i.test(trimmed)) {
+    return trimmed.replace(/(<\/(?:p|div|span)>)$/i, `, ${item}$1`);
+  }
+  return `${trimmed}, ${item}`;
+}
 
 function saveLocalPartnerNote(
   userId: string,
@@ -57,19 +111,16 @@ function saveLocalPartnerNote(
   try {
     const key = `${LOCAL_NOTES_KEY}_${userId}`;
     const existing = JSON.parse(localStorage.getItem(key) || "{}");
-    if (content.trim()) {
+    if (stripHtmlToPlainText(content)) {
       existing[dateStr] = content.trim();
     } else {
       delete existing[dateStr];
     }
     localStorage.setItem(key, JSON.stringify(existing));
   } catch {
-
     // Ignore storage errors
-
   }
 }
-
 
 function getLocalPartnerNote(userId: string, dateStr: string): string {
   if (typeof window === "undefined" || !userId || !dateStr) return "";
@@ -82,65 +133,232 @@ function getLocalPartnerNote(userId: string, dateStr: string): string {
   }
 }
 
+function saveLocalActivity(
+  userId: string,
+  dateStr: string,
+  record: LocalActivityRecord | null,
+) {
+  if (typeof window === "undefined" || !userId || !dateStr) return;
+  try {
+    const key = `${LOCAL_ACTIVITY_KEY}_${userId}`;
+    const existing = JSON.parse(localStorage.getItem(key) || "{}");
+    if (
+      record &&
+      (record.activities.length > 0 ||
+        record.duration.trim() !== "" ||
+        record.intensity !== "")
+    ) {
+      existing[dateStr] = record;
+    } else {
+      delete existing[dateStr];
+    }
+    localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getLocalActivity(
+  userId: string,
+  dateStr: string,
+): LocalActivityRecord | null {
+  if (typeof window === "undefined" || !userId || !dateStr) return null;
+  try {
+    const key = `${LOCAL_ACTIVITY_KEY}_${userId}`;
+    const existing = JSON.parse(localStorage.getItem(key) || "{}");
+    return existing[dateStr] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalIntimacy(
+  userId: string,
+  dateStr: string,
+  record: LocalIntimacyRecord | null,
+) {
+  if (typeof window === "undefined" || !userId || !dateStr) return;
+  try {
+    const key = `${LOCAL_INTIMACY_KEY}_${userId}`;
+    const existing = JSON.parse(localStorage.getItem(key) || "{}");
+    if (
+      record &&
+      (record.activities.length > 0 ||
+        record.libido !== "" ||
+        record.orgasm !== null)
+    ) {
+      existing[dateStr] = record;
+    } else {
+      delete existing[dateStr];
+    }
+    localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+
+    // Ignore storage errors
+
+  }
+}
+
+function getLocalIntimacy(
+  userId: string,
+  dateStr: string,
+): LocalIntimacyRecord | null {
+  if (typeof window === "undefined" || !userId || !dateStr) return null;
+  try {
+    const key = `${LOCAL_INTIMACY_KEY}_${userId}`;
+    const existing = JSON.parse(localStorage.getItem(key) || "{}");
+    return existing[dateStr] || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseIntimacyRow(row: any): LocalIntimacyRecord {
+  const rawActs = Array.isArray(row?.activities)
+    ? parseStringArray(row.activities)
+    : parseStringArray(row?.activity).filter(
+        (item) => item !== "Intimacy logged",
+      );
+
+  let parsedOrgasm: boolean | null =
+    typeof row?.orgasm_reached === "boolean" ? row.orgasm_reached : null;
+
+  if (parsedOrgasm === null && typeof row?.notes === "string" && row.notes) {
+    try {
+      const meta = JSON.parse(row.notes);
+      if (typeof meta?.orgasm_reached === "boolean") {
+        parsedOrgasm = meta.orgasm_reached;
+      }
+    } catch {
+
+      // Notes is plain text, ignore
+
+    }
+  }
+
+  return {
+    activities: rawActs,
+    libido: row?.libido_level || row?.libido_intensity || "",
+    orgasm: parsedOrgasm,
+  };
+}
+
+function parseActivityRows(rows: any[]): LocalActivityRecord {
+  const actSet = new Set<string>();
+  let duration = "";
+  let intensity = "";
+
+  for (const row of rows) {
+    const acts = Array.isArray(row?.activities)
+      ? parseStringArray(row.activities)
+      : parseStringArray(row?.activity_type).filter(
+          (item) => item !== "Activity logged",
+        );
+
+    acts.forEach((a) => actSet.add(a));
+
+    if (
+      duration === "" &&
+      row?.duration_minutes !== null &&
+      row?.duration_minutes !== undefined
+    ) {
+      duration = String(row.duration_minutes);
+    }
+    if (intensity === "" && (row?.perceived_intensity || row?.intensity)) {
+      intensity = row.perceived_intensity || row.intensity;
+    }
+  }
+
+  return {
+    activities: Array.from(actSet),
+    duration,
+    intensity,
+  };
+}
 
 const COLORS = [
-  { name: "Barn Red", hex: "#7C1D2D" },
-  { name: "Nationals Red", hex: "#AB0003" },
-  { name: "Oklahoma Crimson", hex: "#841617" },
-  { name: "Tea Rose", hex: "#F4C2C2" },
-  { name: "Rose Wood", hex: "#65000B" },
+  { name: "Pure Red", hex: "#FF0000" },
+  { name: "Candy Apple Red", hex: "#FF0800" },
+  { name: "Fresh Blood", hex: "#DF0000" },
+  { name: "Scarlet", hex: "#FF2400" },
+  { name: "Imperial Red", hex: "#ED2939" },
+  { name: "Bright Red", hex: "#EE204D" },
+  { name: "Cadmium Red", hex: "#E30022" },
+  { name: "True Red", hex: "#C40233" },
   { name: "Crimson", hex: "#DC143C" },
-  { name: "Ruby Red", hex: "#9B111E" },
-  { name: "Blood Red", hex: "#660000" },
-  { name: "Burgundy", hex: "#800020" },
-  { name: "Maroon", hex: "#800000" },
-  { name: "Wine", hex: "#722F37" },
-  { name: "Oxblood", hex: "#4A0000" },
-  { name: "Claret", hex: "#7F1734" },
-  { name: "Garnet", hex: "#733635" },
-  { name: "Dark Cherry", hex: "#5D001E" },
-  { name: "Brick Red", hex: "#8B3A3A" },
-  { name: "Rust Red", hex: "#B7410E" },
-  { name: "Chestnut", hex: "#954535" },
-  { name: "Mahogany", hex: "#C04000" },
-  { name: "Sienna", hex: "#A0522D" },
-  { name: "Burnt Sienna", hex: "#E97451" },
-  { name: "Cinnamon", hex: "#D2691E" },
-  { name: "Copper", hex: "#B87333" },
-  { name: "Terracotta", hex: "#E2725B" },
-  { name: "Firebrick", hex: "#B22222" },
+  { name: "Vermilion", hex: "#E34234" },
   { name: "Cardinal Red", hex: "#C41E3A" },
-  { name: "Indian Red", hex: "#CD5C5C" },
+  { name: "Amaranth", hex: "#E52B50" },
+  { name: "Venetian Red", hex: "#C80815" },
   { name: "Rose Red", hex: "#C21E56" },
-  { name: "Raspberry", hex: "#D21F3C" },
-  { name: "Berry", hex: "#990F4B" },
-  { name: "Mulberry", hex: "#70193D" },
-  { name: "Claret Rose", hex: "#A23B55" },
+  { name: "Ruby Red", hex: "#9B111E" },
+  { name: "Deep Blood Red", hex: "#8A0303" },
+  { name: "Firebrick", hex: "#B22222" },
+  { name: "Indian Red", hex: "#CD5C5C" },
+  { name: "Blood Red", hex: "#660000" },
+  { name: "Dark Red", hex: "#8B0000" },
+  { name: "Maroon", hex: "#800000" },
+  { name: "Carmine", hex: "#960018" },
+  { name: "Nationals Red", hex: "#AB0003" },
+  { name: "Sangria", hex: "#92000A" },
+  { name: "Oklahoma Crimson", hex: "#841617" },
+  { name: "Cranberry", hex: "#9E003A" },
+  { name: "Garnet", hex: "#733635" },
   { name: "Garnet Rose", hex: "#9E4244" },
-  { name: "Dusty Rose", hex: "#DCAE96" },
-  { name: "Dusty Pink", hex: "#D8A7A7" },
-  { name: "Light Pink", hex: "#FFB6C1" },
+  { name: "Claret", hex: "#7F1734" },
+  { name: "Claret Rose", hex: "#A23B55" },
+  { name: "Barn Red", hex: "#7C1D2D" },
+  { name: "Brick Red", hex: "#8B3A3A" },
+  { name: "Brown Red", hex: "#8A3324" },
+  { name: "Burgundy", hex: "#800020" },
+  { name: "Wine", hex: "#722F37" },
+  { name: "Merlot", hex: "#730039" },
+  { name: "Bordeaux", hex: "#4C1C24" },
+  { name: "Deep Wine", hex: "#4B001F" },
+  { name: "Jam", hex: "#60100B" },
+  { name: "Dark Cherry", hex: "#5D001E" },
+  { name: "Black Cherry", hex: "#3B000B" },
+  { name: "Rose Wood", hex: "#65000B" },
+  { name: "Oxblood", hex: "#4A0000" },
   { name: "Pale Pink", hex: "#FADADD" },
-  { name: "Blush Pink", hex: "#DE5D83" },
+  { name: "Light Pink", hex: "#F7CAC9" },
+  { name: "Rose Quartz", hex: "#F7CAC9" },
+  { name: "Pink Beige", hex: "#D8A39D" },
+  { name: "Dusty Pink", hex: "#D8A7A7" },
+  { name: "Tea Rose", hex: "#F4C2C2" },
+  { name: "Bright Pink", hex: "#FFB6C1" },
   { name: "Salmon Pink", hex: "#FF9999" },
   { name: "Coral Pink", hex: "#F88379" },
-  { name: "Rose Pink", hex: "#F7A8B8" },
-  { name: "Pink Beige", hex: "#D8A39D" },
   { name: "Light Coral", hex: "#F08080" },
-  { name: "Rose Quartz", hex: "#F7CAC9" },
-  { name: "Muted Rose", hex: "#C08081" },
-  { name: "Plum", hex: "#673147" },
-  { name: "Aubergine", hex: "#580F41" },
-  { name: "Black Cherry", hex: "#3B000B" },
+  { name: "Rose Pink", hex: "#F7A8B8" },
+  { name: "Blush Pink", hex: "#DE5D83" },
+  { name: "Raspberry", hex: "#D21F3C" },
+  { name: "Burnt Sienna", hex: "#E97451" },
+  { name: "Terracotta", hex: "#E2725B" },
+  { name: "Rust", hex: "#B7410E" },
+  { name: "Rust Red", hex: "#B7410E" },
+  { name: "Cinnamon", hex: "#D2691E" },
+  { name: "Copper", hex: "#B87333" },
+  { name: "Mahogany", hex: "#C04000" },
+  { name: "Sienna", hex: "#A0522D" },
+  { name: "Chestnut", hex: "#954535" },
+  { name: "Light Brown", hex: "#B5651D" },
   { name: "Cocoa", hex: "#875F5A" },
   { name: "Coffee Brown", hex: "#6F4E37" },
-  { name: "Brown Red", hex: "#8A3324" },
-  { name: "Mauve", hex: "#B784A7" },
-  { name: "Deep Wine", hex: "#4B001F" },
+  { name: "Dark Brown", hex: "#5C4033" },
+  { name: "Chocolate Brown", hex: "#4A2F1D" },
+  { name: "Muted Rose", hex: "#C08081" },
+  { name: "Dusty Rose", hex: "#DCAE96" },
   { name: "Smoky Rose", hex: "#A56B73" },
+  { name: "Mauve", hex: "#B784A7" },
+  { name: "Berry", hex: "#990F4B" },
   { name: "Dark Raspberry", hex: "#872657" },
+  { name: "Mulberry", hex: "#70193D" },
+  { name: "Plum", hex: "#673147" },
+  { name: "Aubergine", hex: "#580F41" },
+  { name: "Black", hex: "#2B1B17" },
+  { name: "Grey", hex: "#808080" },
 ];
-
 
 const MOODS = [
   "Normal",
@@ -203,57 +421,94 @@ const MOODS = [
   "Pessimistic",
   "Apathetic",
   "Nostalgic",
+  "Zen",
+  "Empowered",
+  "Euphoric",
+  "Creative",
+  "Productive",
+  "Energetic",
+  "Chatty",
+  "Nurturing",
+  "Cuddly",
+  "Sociable",
+  "Clingy",
+  "Weepy",
+  "Sluggish",
+  "Burned Out",
+  "Anti-social",
+  "Withdrawn",
+  "Overthinking",
+  "Snappy",
+  "Defensive",
+  "Agitated",
+  "Fierce",
+  "Foggy",
+  "Zoned Out",
+  "Dissociated",
+  "Reflective",
+  "Moody",
 ];
-
 
 const SYMPTOMS = {
   "Menstrual/Pelvic Pain": [
     "Cramps",
     "Mild cramps",
+    "Moderate cramps",
     "Severe cramps",
+    "Debilitating cramps",
     "Abdominal pain",
     "Pelvic pain",
     "Lower-back pain",
     "Backache",
+    "Lower back spasms",
     "Heavy-feeling pelvis",
     "Painful bowel movements",
     "Ovary pain",
     "Vulvar pain",
+    "Labia sensitivity",
     "Uterine spasms",
     "Pelvic pressure",
+    "Shooting pelvic pain",
+    "Thigh aches",
+    "Round ligament pain",
   ],
-
   "General Pain": [
     "Headache",
+    "Tension headache",
+    "Cluster headache",
     "Migraine",
+    "Migraine aura",
     "Body aches",
     "Muscle pain",
     "Joint pain",
     "Tender breasts",
     "Breast swelling",
+    "Breast heaviness",
+    "Nipple tenderness",
     "Neck pain",
     "Shoulder pain",
     "Leg cramps",
     "Joint stiffness",
   ],
-
   Digestive: [
     "Bloating",
+    "Severe bloating",
     "Gas",
     "Nausea",
     "Vomiting",
     "Diarrhea",
+    "Period poops",
     "Constipation",
     "Appetite change",
     "Increased appetite",
     "Reduced appetite",
     "Indigestion",
     "Heartburn",
+    "Acid reflux",
     "Food aversion",
     "Stomach cramps",
     "Gurgling stomach",
   ],
-
   "Energy/Sleep": [
     "Fatigue",
     "Lethargy",
@@ -269,26 +524,36 @@ const SYMPTOMS = {
     "Nightmares",
     "Difficulty falling asleep",
     "Oversleeping",
+    "Afternoon crash",
   ],
-
   Neurological: [
     "Dizziness",
     "Light-headedness",
+    "Vertigo",
     "Brain fog",
     "Difficulty concentrating",
     "Forgetfulness",
+    "Word-finding difficulty",
+    "Memory lapses",
     "Sensitivity to light",
     "Sensitivity to sound",
+    "Sensory overload",
+    "Ringing ears",
     "Clumsiness",
     "Sluggishness",
     "Tingling",
     "Numbness",
+    "Poor coordination",
+    "Disorientation",
+    "Motion sickness",
   ],
-
   "Skin/Body": [
     "Acne",
+    "Cystic acne",
+    "Whiteheads",
     "Oily skin",
     "Dry skin",
+    "Dull skin",
     "Dry eyes",
     "Hot flashes",
     "Night sweats",
@@ -300,34 +565,40 @@ const SYMPTOMS = {
     "Swollen fingers",
     "Swollen ankles",
     "Hair thinning",
+    "Greasy hair",
     "Brittle nails",
     "Body odor changes",
+    "Increased body hair",
   ],
-
   "Urinary/Vaginal": [
     "Vaginal itching",
     "Vaginal dryness",
+    "Vulvar swelling",
     "Urinary discomfort",
     "Painful urination",
     "Urinary frequency",
     "Pain during sex",
     "Unusual discharge",
     "Strong odor",
+    "Spotting between periods",
+    "Yeast infection symptoms",
+    "UTI symptoms",
   ],
-
   "Emotional & Mental": [
     "Mood swings",
     "Irritability",
     "Anxiety",
     "Sadness",
+    "Depressive thoughts",
     "Tearfulness",
     "Feeling overwhelmed",
     "Paranoia",
     "Intrusive thoughts",
     "Rejection sensitive",
     "Apathy",
+    "Loss of interest",
+    "Body image issues",
   ],
-
   "Immunity & Cold": [
     "Sore throat",
     "Runny nose",
@@ -335,13 +606,15 @@ const SYMPTOMS = {
     "Congestion",
     "Sneezing",
     "Swollen lymph nodes",
+    "Allergy flare-ups",
+    "Asthma flare-ups",
   ],
 };
-
 
 const CRAVINGS = [
   "Sweet",
   "Chocolate",
+  "Dark Chocolate",
   "Salty",
   "Spicy",
   "Sour",
@@ -351,11 +624,11 @@ const CRAVINGS = [
   "Beverages",
   "Energy drinks",
   "Caffeinated drinks",
-  "indulgent desserts",
-  "warm soups",
-  "light salads",
-  "rich sauces",
-  "baked goods",
+  "Indulgent desserts",
+  "Warm soups",
+  "Light salads",
+  "Rich sauces",
+  "Baked goods",
   "Savory",
   "Fast food",
   "Comfort food",
@@ -381,8 +654,34 @@ const CRAVINGS = [
   "Candy",
   "Noodles",
   "Hydra",
+  "Mithai",
+  "Jalebi",
+  "Gulab Jamun",
+  "Rasgulla",
+  "Chaat",
+  "Pani Puri",
+  "Golgappa",
+  "Samosa",
+  "Maggi",
+  "Vada Pav",
+  "Dosa",
+  "Biryani",
+  "Namkeen",
+  "Bhujia",
+  "Pickles",
+  "Achar",
+  "Tamarind",
+  "Imli",
+  "Raw Mango",
+  "Kaccha Aam",
+  "Citrus fruits",
+  "Rice dishes",
+  "Peanut butter",
+  "French fries",
+  "Red meat",
+  "Chai",
+  "Masala Chai",
 ];
-
 
 const DISCHARGE_TYPES = [
   "No discharge",
@@ -390,7 +689,7 @@ const DISCHARGE_TYPES = [
   "Watery",
   "Yellow-Bright",
   "Sticky",
-  "Egg-white-like",
+  "Egg-white",
   "Spotting",
   "Unusual",
   "Clumpy white",
@@ -409,15 +708,26 @@ const DISCHARGE_TYPES = [
   "Jelly-like",
   "Stretchy",
   "Dry",
-  
+  "Tacky",
+  "Stringy",
+  "Slippery",
+  "Gelatinous",
+  "Gummy",
+  "Flaky",
+  "White",
+  "Greenish",
+  "Frothy",
+  "Strong odor",
+  "Metallic odor",
 ];
-
 
 const INTIMACY_ACTS = [
   "Didn't have sex",
   "Protected sex",
   "Unprotected sex",
   "Oral sex",
+  "Giving oral",
+  "Receiving oral",
   "Anal sex",
   "Masturbation",
   "Sensual touch",
@@ -427,9 +737,9 @@ const INTIMACY_ACTS = [
   "Mutual masturbation",
   "Erotic massage",
   "Foreplay",
-  "Masssage",
+  "Massage",
   "Fingering",
-  "Plam Padding",
+  "Palm Padding",
   "Kissing",
   "Cuddling",
   "Fisting",
@@ -446,8 +756,26 @@ const INTIMACY_ACTS = [
   "Morning sex",
   "Night sex",
   "Shower sex",
+  "Period sex",
+  "Clitoral stimulation",
+  "G-spot stimulation",
+  "Nipple stimulation",
+  "Manual stimulation",
+  "Vibrator use",
+  "Dildo use",
+  "Slow and passionate",
+  "Dry humping",
+  "Outercourse",
+  "Non-penetrative sex",
+  "Using lube",
+  "Make-out session",
+  "Skin-to-skin",
+  "Sensory play",
+  "Light bondage",
+  "Edging",
+  "Scheduled intimacy",
+  "Spontaneous intimacy",
 ];
-
 
 const ACTIVITIES = [
   "Didn't exercise",
@@ -455,7 +783,7 @@ const ACTIVITIES = [
   "Gym",
   "Dance",
   "Football",
-  "Vollyball",
+  "Volleyball",
   "Tennis",
   "Badminton",
   "Aerobics & dancing",
@@ -483,8 +811,23 @@ const ACTIVITIES = [
   "Dance class",
   "Active commute",
   "Gardening",
+  "Restorative Yoga",
+  "Pelvic floor exercises",
+  "Kegels",
+  "Zumba",
+  "Jump rope",
+  "Heavy weightlifting",
+  "Bodyweight workout",
+  "Core workout",
+  "CrossFit",
+  "Kickboxing",
+  "Boxing",
+  "Bouldering",
+  "Deep cleaning",
+  "Childcare",
+  "Standing all day",
+  "Desk job",
 ];
-
 
 const FONT_SIZES = [
   { label: "Very Tiny", size: "10px" },
@@ -496,7 +839,6 @@ const FONT_SIZES = [
   { label: "Extra Large", size: "28px" },
   { label: "Huge", size: "36px" },
 ];
-
 
 const Accordion = ({
   title,
@@ -515,7 +857,6 @@ const Accordion = ({
         : "bg-white border-line shadow-soft hover:border-[#eadfe4]"
     }`}
   >
-
     <button
       type="button"
       onClick={onToggle}
@@ -550,7 +891,6 @@ const Accordion = ({
         </div>
       </div>
 
-
       <div
         className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
           isOpen
@@ -573,7 +913,6 @@ const Accordion = ({
     )}
   </div>
 );
-
 
 const Chip = ({
   label,
@@ -603,16 +942,16 @@ const Chip = ({
 /**
  * Rich Text Editor with Precise Dynamic Font Sizing (Highlights selection OR dictates upcoming text)
  */
-
-
 const RichTextEditor = ({
   value,
   onChange,
   placeholder,
+  minHeightClass = "min-h-[120px]",
 }: {
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
+  minHeightClass?: string;
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
@@ -790,16 +1129,15 @@ const RichTextEditor = ({
     }
   };
 
+  const plainText = useMemo(() => stripHtmlToPlainText(value), [value]);
+
   const currentWordCount = useMemo(() => {
-    if (!value) return 0;
-    const plainText = value.replace(/<[^>]*>/g, " ").trim();
     return plainText ? plainText.split(/\s+/).length : 0;
-  }, [value]);
+  }, [plainText]);
 
   const currentCharacterCount = useMemo(() => {
-    if (!value) return 0;
-    return value.replace(/<[^>]*>/g, "").length;
-  }, [value]);
+    return plainText.length;
+  }, [plainText]);
 
   return (
     <div className="border border-line rounded-xl bg-white overflow-hidden shadow-2xs focus-within:border-[#d990a8] transition-colors flex flex-col">
@@ -977,27 +1315,34 @@ const RichTextEditor = ({
         </div>
       )}
 
-      <div
-        ref={editorRef}
-        contentEditable
-        spellCheck={false}
-        onClick={handleEditorClick}
-        onMouseUp={() => {
-          saveCurrentSelection();
-          updateActiveStates();
-        }}
-        onKeyUp={() => {
-          saveCurrentSelection();
-          updateActiveStates();
-        }}
-        onInput={(e) => {
-          onChange(e.currentTarget.innerHTML);
-          updateActiveStates();
-        }}
-        aria-label={placeholder}
-        style={{ fontSize: "18px" }}
-        className="w-full min-h-[120px] p-4 text-ink leading-relaxed outline-none overflow-y-auto resize-y [&_a]:text-blue-600 [&_a]:underline [&_a]:cursor-pointer hover:[&_a]:text-blue-800 [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5"
-      />
+      <div className="relative">
+        {!plainText && placeholder && (
+          <div className="pointer-events-none select-none absolute top-4 left-4 right-4 text-[14px] text-muted/70">
+            {placeholder}
+          </div>
+        )}
+        <div
+          ref={editorRef}
+          contentEditable
+          spellCheck={false}
+          onClick={handleEditorClick}
+          onMouseUp={() => {
+            saveCurrentSelection();
+            updateActiveStates();
+          }}
+          onKeyUp={() => {
+            saveCurrentSelection();
+            updateActiveStates();
+          }}
+          onInput={(e) => {
+            onChange(e.currentTarget.innerHTML);
+            updateActiveStates();
+          }}
+          aria-label={placeholder}
+          style={{ fontSize: "18px" }}
+          className={`w-full ${minHeightClass} p-4 text-ink leading-relaxed outline-none overflow-y-auto resize-y [&_a]:text-blue-600 [&_a]:underline [&_a]:cursor-pointer hover:[&_a]:text-blue-800 [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5`}
+        />
+      </div>
 
       <div className="bg-[#fcf9fa] border-t border-line px-3.5 py-1.5 flex justify-end items-center text-[11px] font-medium text-muted tabular-nums select-none">
         <span>
@@ -1009,10 +1354,9 @@ const RichTextEditor = ({
   );
 };
 
-
 export default function LogPage() {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [isPrivateMode, setIsPrivateMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -1028,8 +1372,13 @@ export default function LogPage() {
   >(null);
   const draftCreatedAtRef = useRef<string | null>(null);
   const userEditedRef = useRef(false);
-  const partnerNoteTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const fetchSeqRef = useRef(0);
 
+  const partnerNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const activityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intimacyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     period: true,
@@ -1071,17 +1420,26 @@ export default function LogPage() {
   const [whatYouNeed, setWhatYouNeed] = useState("");
   const [generalNote, setGeneralNote] = useState("");
 
+  useEffect(() => {
+    return () => {
+      if (partnerNoteTimerRef.current)
+        clearTimeout(partnerNoteTimerRef.current);
+      if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+      if (intimacyTimerRef.current) clearTimeout(intimacyTimerRef.current);
+    };
+  }, []);
+
   const syncPartnerNoteToDb = useCallback(
     async (dateStr: string, noteContent: string) => {
       if (!dateStr) return;
-      const trimmed = noteContent.trim();
+      const cleanHtml = normalizeRichHtml(noteContent);
 
       const {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) return;
 
-      saveLocalPartnerNote(user.id, dateStr, trimmed);
+      saveLocalPartnerNote(user.id, dateStr, cleanHtml || "");
 
       const { data: userNotes } = await supabase
         .from("husband_notes")
@@ -1092,14 +1450,14 @@ export default function LogPage() {
         (n: any) => (n.date || n.entry_date || n.log_date) === dateStr,
       );
 
-      if (trimmed) {
+      if (cleanHtml) {
         const timestamps = buildSyncTimestamps(existingRow);
 
         if (existingRow?.id) {
           await supabase
             .from("husband_notes")
             .update({
-              content: trimmed,
+              content: cleanHtml,
               created_at: timestamps.created_at,
               updated_at: timestamps.updated_at,
             })
@@ -1111,7 +1469,7 @@ export default function LogPage() {
               {
                 user_id: user.id,
                 date: dateStr,
-                content: trimmed,
+                content: cleanHtml,
                 created_at: timestamps.created_at,
                 updated_at: timestamps.updated_at,
               },
@@ -1122,7 +1480,7 @@ export default function LogPage() {
               {
                 user_id: user.id,
                 entry_date: dateStr,
-                content: trimmed,
+                content: cleanHtml,
                 created_at: timestamps.created_at,
                 updated_at: timestamps.updated_at,
               },
@@ -1136,23 +1494,225 @@ export default function LogPage() {
     [supabase],
   );
 
+  const syncActivityToDb = useCallback(
+    async (dateStr: string, record: LocalActivityRecord) => {
+      if (!dateStr) return;
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const trimmedDuration = record.duration.trim();
+      const parsedDuration =
+        trimmedDuration !== "" && !Number.isNaN(Number(trimmedDuration))
+          ? Math.max(0, Math.round(Number(trimmedDuration)))
+          : null;
+
+      const hasData =
+        record.activities.length > 0 ||
+        parsedDuration !== null ||
+        record.intensity !== "";
+
+      saveLocalActivity(user.id, dateStr, hasData ? record : null);
+
+      const { data: userActivities, error: readErr } = await supabase
+        .from("activity_entries")
+        .select("*")
+        .eq("user_id", user.id);
+
+      if (readErr) return;
+
+      const matchingRows = (userActivities || []).filter(
+        (row: any) => (row.date || row.entry_date || row.log_date) === dateStr,
+      );
+
+      if (!hasData) {
+        for (const row of matchingRows) {
+          if (row?.id) {
+            await supabase.from("activity_entries").delete().eq("id", row.id);
+          }
+        }
+        return;
+      }
+
+      const activityText =
+        record.activities.length > 0
+          ? record.activities.join(", ")
+          : "Activity logged";
+
+      const existingRow = matchingRows[0];
+
+      // Remove duplicate rows for the same date if any existed
+      
+      if (matchingRows.length > 1) {
+        for (const extraRow of matchingRows.slice(1)) {
+          if (extraRow?.id) {
+            await supabase
+              .from("activity_entries")
+              .delete()
+              .eq("id", extraRow.id);
+          }
+        }
+      }
+
+      if (existingRow?.id) {
+        await supabase
+          .from("activity_entries")
+          .update({
+            activity_type: activityText,
+            duration_minutes: parsedDuration,
+            perceived_intensity: record.intensity || null,
+          })
+          .eq("id", existingRow.id);
+      } else {
+        const nowIso = new Date().toISOString();
+        const { error: insertDateErr } = await supabase
+          .from("activity_entries")
+          .insert([
+            {
+              user_id: user.id,
+              date: dateStr,
+              activity_type: activityText,
+              duration_minutes: parsedDuration,
+              perceived_intensity: record.intensity || null,
+              created_at: nowIso,
+            },
+          ]);
+
+        if (insertDateErr) {
+          await supabase.from("activity_entries").insert([
+            {
+              user_id: user.id,
+              entry_date: dateStr,
+              activity_type: activityText,
+              duration_minutes: parsedDuration,
+              perceived_intensity: record.intensity || null,
+              created_at: nowIso,
+            },
+          ]);
+        }
+      }
+    },
+    [supabase],
+  );
+
+  const syncIntimacyToDb = useCallback(
+    async (dateStr: string, record: LocalIntimacyRecord) => {
+      if (!dateStr) return;
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const hasData =
+        record.activities.length > 0 ||
+        record.libido !== "" ||
+        record.orgasm !== null;
+
+      saveLocalIntimacy(user.id, dateStr, hasData ? record : null);
+
+      const { data: allIntimacy, error: readErr } = await supabase
+        .from("intimacy_entries")
+        .select("*")
+        .eq("user_id", user.id);
+
+      if (readErr) return;
+
+      const matchingRows = (allIntimacy || []).filter(
+        (row: any) => (row.entry_date || row.date || row.log_date) === dateStr,
+      );
+
+      if (!hasData) {
+        for (const row of matchingRows) {
+          if (row?.id) {
+            await supabase.from("intimacy_entries").delete().eq("id", row.id);
+          }
+        }
+        return;
+      }
+
+      const existingRow = matchingRows[0];
+
+      if (matchingRows.length > 1) {
+        for (const extraRow of matchingRows.slice(1)) {
+          if (extraRow?.id) {
+            await supabase
+              .from("intimacy_entries")
+              .delete()
+              .eq("id", extraRow.id);
+          }
+        }
+      }
+
+      const timestamps = buildSyncTimestamps(existingRow);
+
+      // Schema A: modern column names (entry_date, activities, libido_level, orgasm_reached)
+
+      const modernPayload = {
+        user_id: user.id,
+        entry_date: dateStr,
+        activities: record.activities,
+        libido_level: record.libido || null,
+        orgasm_reached: record.orgasm,
+        created_at: timestamps.created_at,
+        updated_at: timestamps.updated_at,
+      };
+
+      // Schema B: initial schema column names (date, activity, libido_intensity, notes)
+
+      const legacyPayload = {
+        user_id: user.id,
+        date: dateStr,
+        activity:
+          record.activities.length > 0
+            ? record.activities.join(", ")
+            : "Intimacy logged",
+        libido_intensity: record.libido || null,
+        notes:
+          record.orgasm !== null
+            ? JSON.stringify({ orgasm_reached: record.orgasm })
+            : null,
+        created_at: timestamps.created_at,
+      };
+
+      if (existingRow?.id) {
+        const { error: modernErr } = await supabase
+          .from("intimacy_entries")
+          .update(modernPayload)
+          .eq("id", existingRow.id);
+
+        if (modernErr) {
+          await supabase
+            .from("intimacy_entries")
+            .update(legacyPayload)
+            .eq("id", existingRow.id);
+        }
+      } else {
+        const { error: modernErr } = await supabase
+          .from("intimacy_entries")
+          .insert([modernPayload]);
+
+        if (modernErr) {
+          await supabase.from("intimacy_entries").insert([legacyPayload]);
+        }
+      }
+    },
+    [supabase],
+  );
+
   const applyRecordToState = useCallback((record: Record<string, any>) => {
-    setIsPeriodStart(record.is_period_start || false);
-    setIsPeriodEnd(record.is_period_end || false);
-    setIsSpotting(record.is_spotting || false);
+    setIsPeriodStart(Boolean(record.is_period_start));
+    setIsPeriodEnd(Boolean(record.is_period_end));
+    setIsSpotting(Boolean(record.is_spotting));
     setSelectedFlow(record.flow || "");
     setPeriodColor({
       name: record.period_color || "",
       hex: record.period_color_hex || "",
     });
-    setSelectedMoods(record.mood ? record.mood.split(", ") : []);
-    setSelectedSymptoms(
-      Array.isArray(record.symptoms)
-        ? record.symptoms
-        : typeof record.symptoms === "string"
-          ? record.symptoms.split(",").map((s: string) => s.trim())
-          : [],
-    );
+    setSelectedMoods(parseStringArray(record.mood));
+    setSelectedSymptoms(parseStringArray(record.symptoms));
     setCravingText(record.cravings || "");
     setDischargeType(record.discharge || "");
     setDischargeConsistency(record.discharge_consistency || "");
@@ -1172,6 +1732,37 @@ export default function LogPage() {
     }
   }, []);
 
+  const resetDailyLogFields = useCallback(() => {
+    setIsPeriodStart(false);
+    setIsPeriodEnd(false);
+    setIsSpotting(false);
+    setSelectedFlow("");
+    setPeriodColor({ name: "", hex: "" });
+    setSelectedMoods([]);
+    setSelectedSymptoms([]);
+    setCravingText("");
+    setDischargeType("");
+    setDischargeConsistency("");
+    setDischargeAmount("");
+    setDischargeOdor("");
+    setWhatYouNeed("");
+    setGeneralNote("");
+    setCurrentRecordCreatedAt(null);
+    setCurrentRecordUpdatedAt(null);
+    draftCreatedAtRef.current = null;
+  }, []);
+
+  const resetForm = useCallback(() => {
+    userEditedRef.current = false;
+    resetDailyLogFields();
+    setIntimacyActs([]);
+    setLibido("");
+    setOrgasm(null);
+    setActivityActs([]);
+    setActivityDuration("");
+    setActivityIntensity("");
+    setHusbandNote("");
+  }, [resetDailyLogFields]);
 
   const {
     isOnline,
@@ -1198,7 +1789,6 @@ export default function LogPage() {
     },
   });
 
-
   const generatePayload = useCallback(() => {
     const timestamps = buildSyncTimestamps({
       created_at: currentRecordCreatedAt || draftCreatedAtRef.current,
@@ -1222,9 +1812,9 @@ export default function LogPage() {
       discharge_consistency: dischargeConsistency || null,
       discharge_amount: dischargeAmount || null,
       discharge_odor: dischargeOdor || null,
-      cravings: cravingText || null,
-      what_you_need_note: whatYouNeed || null,
-      note: generalNote || null,
+      cravings: normalizeRichHtml(cravingText),
+      what_you_need_note: normalizeRichHtml(whatYouNeed),
+      note: normalizeRichHtml(generalNote),
       created_at: timestamps.created_at,
       updated_at: timestamps.updated_at,
     };
@@ -1256,9 +1846,41 @@ export default function LogPage() {
     userEditedRef.current = true;
   };
 
+  const scheduleActivitySync = useCallback(
+    (dateStr: string, nextRecord: LocalActivityRecord) => {
+      if (!dateStr) return;
+      if (activeUserId && activeUserId !== "local-user") {
+        saveLocalActivity(activeUserId, dateStr, nextRecord);
+      }
+      if (activityTimerRef.current) {
+        clearTimeout(activityTimerRef.current);
+      }
+      activityTimerRef.current = setTimeout(() => {
+        syncActivityToDb(dateStr, nextRecord);
+      }, 600);
+    },
+    [activeUserId, syncActivityToDb],
+  );
+
+  const scheduleIntimacySync = useCallback(
+    (dateStr: string, nextRecord: LocalIntimacyRecord) => {
+      if (!dateStr) return;
+      if (activeUserId && activeUserId !== "local-user") {
+        saveLocalIntimacy(activeUserId, dateStr, nextRecord);
+      }
+      if (intimacyTimerRef.current) {
+        clearTimeout(intimacyTimerRef.current);
+      }
+      intimacyTimerRef.current = setTimeout(() => {
+        syncIntimacyToDb(dateStr, nextRecord);
+      }, 600);
+    },
+    [activeUserId, syncIntimacyToDb],
+  );
+
   const handleHusbandNoteChange = (val: string) => {
     setHusbandNote(val);
-    if (activeUserId && selectedDate) {
+    if (activeUserId && activeUserId !== "local-user" && selectedDate) {
       saveLocalPartnerNote(activeUserId, selectedDate, val);
     }
     if (partnerNoteTimerRef.current) {
@@ -1269,125 +1891,275 @@ export default function LogPage() {
     }, 600);
   };
 
-  const resetForm = () => {
-    userEditedRef.current = false;
-    setIsPeriodStart(false);
-    setIsPeriodEnd(false);
-    setIsSpotting(false);
-    setSelectedFlow("");
-    setPeriodColor({ name: "", hex: "" });
-    setSelectedMoods([]);
-    setSelectedSymptoms([]);
-    setCravingText("");
-    setDischargeType("");
-    setDischargeConsistency("");
-    setDischargeAmount("");
-    setDischargeOdor("");
-    setIntimacyActs([]);
-    setLibido("");
-    setOrgasm(null);
-    setActivityActs([]);
-    setActivityDuration("");
-    setActivityIntensity("");
-    setHusbandNote("");
-    setWhatYouNeed("");
-    setGeneralNote("");
-    setCurrentRecordCreatedAt(null);
-    setCurrentRecordUpdatedAt(null);
-    draftCreatedAtRef.current = null;
+  const handleActivityToggle = (item: string) => {
+    markEdited();
+    let nextActs: string[];
+    if (item === "Didn't exercise") {
+      nextActs = activityActs.includes(item) ? [] : ["Didn't exercise"];
+    } else {
+      const cleaned = activityActs.filter((x) => x !== "Didn't exercise");
+      nextActs = cleaned.includes(item)
+        ? cleaned.filter((x) => x !== item)
+        : [...cleaned, item];
+    }
+    setActivityActs(nextActs);
+    scheduleActivitySync(selectedDate, {
+      activities: nextActs,
+      duration: activityDuration,
+      intensity: activityIntensity,
+    });
   };
 
-  const fetchExistingLog = async (dateToFetch: string) => {
-    setLoading(true);
-    userEditedRef.current = false;
-    draftCreatedAtRef.current = null;
+  const handleActivityDurationChange = (val: string) => {
+    markEdited();
+    setActivityDuration(val);
+    scheduleActivitySync(selectedDate, {
+      activities: activityActs,
+      duration: val,
+      intensity: activityIntensity,
+    });
+  };
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+  const handleActivityIntensityChange = (val: string) => {
+    markEdited();
+    setActivityIntensity(val);
+    scheduleActivitySync(selectedDate, {
+      activities: activityActs,
+      duration: activityDuration,
+      intensity: val,
+    });
+  };
 
-    let foundSideData = false;
-
-    if (user) {
-      setActiveUserId(user.id);
-
-      const { data: allIntimacy } = await supabase
-        .from("intimacy_entries")
-        .select("*")
-        .eq("user_id", user.id);
-
-      const intimacy = (allIntimacy || []).find(
-        (row: any) => (row.entry_date || row.date) === dateToFetch,
-      );
-
-      if (intimacy) {
-        foundSideData = true;
-        setIntimacyActs(intimacy.activities || []);
-        setLibido(intimacy.libido_level || "");
-        setOrgasm(intimacy.orgasm_reached);
-      } else {
-        setIntimacyActs([]);
-        setLibido("");
-        setOrgasm(null);
-      }
-
-      const { data: allHNotes } = await supabase
-        .from("husband_notes")
-        .select("*")
-        .eq("user_id", user.id);
-
-      const hNote = (allHNotes || []).find(
-        (row: any) =>
-          (row.date || row.entry_date || row.log_date) === dateToFetch,
-      );
-
-      const localPartnerText = getLocalPartnerNote(user.id, dateToFetch);
-      const resolvedPartnerNote = hNote?.content || localPartnerText || "";
-      setHusbandNote(resolvedPartnerNote);
-      if (resolvedPartnerNote) {
-        foundSideData = true;
-        saveLocalPartnerNote(user.id, dateToFetch, resolvedPartnerNote);
-      }
+  const handleIntimacyActToggle = (item: string) => {
+    markEdited();
+    let nextActs: string[];
+    if (item === "Didn't have sex") {
+      nextActs = intimacyActs.includes(item) ? [] : ["Didn't have sex"];
+    } else {
+      const cleaned = intimacyActs.filter((x) => x !== "Didn't have sex");
+      nextActs = cleaned.includes(item)
+        ? cleaned.filter((x) => x !== item)
+        : [...cleaned, item];
     }
+    setIntimacyActs(nextActs);
+    scheduleIntimacySync(selectedDate, {
+      activities: nextActs,
+      libido,
+      orgasm,
+    });
+  };
 
-    try {
-      const localDraft = await getLocalDraft(`daily_logs_${dateToFetch}`);
-      if (localDraft && !localDraft.synced && localDraft.payload) {
-        applyRecordToState(localDraft.payload);
-        setIsExistingLog(true);
+  const handleLibidoToggle = (val: string) => {
+    markEdited();
+    const nextLibido = val === libido ? "" : val;
+    setLibido(nextLibido);
+    scheduleIntimacySync(selectedDate, {
+      activities: intimacyActs,
+      libido: nextLibido,
+      orgasm,
+    });
+  };
+
+  const handleOrgasmToggle = (val: boolean) => {
+    markEdited();
+    const nextOrgasm = orgasm === val ? null : val;
+    setOrgasm(nextOrgasm);
+    scheduleIntimacySync(selectedDate, {
+      activities: intimacyActs,
+      libido,
+      orgasm: nextOrgasm,
+    });
+  };
+
+  const flushPendingSideSaves = useCallback(() => {
+    if (!selectedDate) return;
+    if (partnerNoteTimerRef.current) {
+      clearTimeout(partnerNoteTimerRef.current);
+      partnerNoteTimerRef.current = null;
+      syncPartnerNoteToDb(selectedDate, husbandNote);
+    }
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+      syncActivityToDb(selectedDate, {
+        activities: activityActs,
+        duration: activityDuration,
+        intensity: activityIntensity,
+      });
+    }
+    if (intimacyTimerRef.current) {
+      clearTimeout(intimacyTimerRef.current);
+      intimacyTimerRef.current = null;
+      syncIntimacyToDb(selectedDate, {
+        activities: intimacyActs,
+        libido,
+        orgasm,
+      });
+    }
+  }, [
+    selectedDate,
+    husbandNote,
+    activityActs,
+    activityDuration,
+    activityIntensity,
+    intimacyActs,
+    libido,
+    orgasm,
+    syncPartnerNoteToDb,
+    syncActivityToDb,
+    syncIntimacyToDb,
+  ]);
+
+  const fetchExistingLog = useCallback(
+    async (dateToFetch: string) => {
+      const seq = ++fetchSeqRef.current;
+      setLoading(true);
+      setMessage("");
+      userEditedRef.current = false;
+      draftCreatedAtRef.current = null;
+
+      // Always clear previous date's fields before hydrating the next date
+
+      resetForm();
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (seq !== fetchSeqRef.current) return;
+
+      let foundSideData = false;
+
+      if (user) {
+        setActiveUserId(user.id);
+
+        const [
+          { data: allIntimacy },
+          { data: allActivities },
+          { data: allHNotes },
+        ] = await Promise.all([
+          supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
+          supabase.from("activity_entries").select("*").eq("user_id", user.id),
+          supabase.from("husband_notes").select("*").eq("user_id", user.id),
+        ]);
+
+        if (seq !== fetchSeqRef.current) return;
+
+        const intimacyRow = (allIntimacy || []).find(
+          (row: any) =>
+            (row.entry_date || row.date || row.log_date) === dateToFetch,
+        );
+        const localIntimacy = getLocalIntimacy(user.id, dateToFetch);
+
+        if (intimacyRow) {
+          const parsed = parseIntimacyRow(intimacyRow);
+          setIntimacyActs(parsed.activities);
+          setLibido(parsed.libido);
+          setOrgasm(parsed.orgasm);
+          saveLocalIntimacy(user.id, dateToFetch, parsed);
+          if (
+            parsed.activities.length > 0 ||
+            parsed.libido !== "" ||
+            parsed.orgasm !== null
+          ) {
+            foundSideData = true;
+          }
+        } else if (localIntimacy) {
+          setIntimacyActs(localIntimacy.activities);
+          setLibido(localIntimacy.libido);
+          setOrgasm(localIntimacy.orgasm);
+          foundSideData = true;
+        }
+
+        const activityRows = (allActivities || []).filter(
+          (row: any) =>
+            (row.date || row.entry_date || row.log_date) === dateToFetch,
+        );
+        const localActivity = getLocalActivity(user.id, dateToFetch);
+
+        if (activityRows.length > 0) {
+          const parsed = parseActivityRows(activityRows);
+          setActivityActs(parsed.activities);
+          setActivityDuration(parsed.duration);
+          setActivityIntensity(parsed.intensity);
+          saveLocalActivity(user.id, dateToFetch, parsed);
+          if (
+            parsed.activities.length > 0 ||
+            parsed.duration !== "" ||
+            parsed.intensity !== ""
+          ) {
+            foundSideData = true;
+          }
+        } else if (localActivity) {
+          setActivityActs(localActivity.activities);
+          setActivityDuration(localActivity.duration);
+          setActivityIntensity(localActivity.intensity);
+          foundSideData = true;
+        }
+
+        const hNote = (allHNotes || []).find(
+          (row: any) =>
+            (row.date || row.entry_date || row.log_date) === dateToFetch,
+        );
+        const localPartnerText = getLocalPartnerNote(user.id, dateToFetch);
+        const resolvedPartnerNote = hNote?.content || localPartnerText || "";
+        setHusbandNote(resolvedPartnerNote);
+        if (stripHtmlToPlainText(resolvedPartnerNote)) {
+          foundSideData = true;
+          saveLocalPartnerNote(user.id, dateToFetch, resolvedPartnerNote);
+        }
+      }
+
+      try {
+        const localDraft = await getLocalDraft(`daily_logs_${dateToFetch}`);
+        if (seq !== fetchSeqRef.current) return;
+        if (localDraft && !localDraft.synced && localDraft.payload) {
+          applyRecordToState(localDraft.payload);
+          setIsExistingLog(true);
+          setLoading(false);
+          return;
+        }
+
+      } catch {
+
+        // Ignore IndexedDB lookup errors
+
+      }
+
+      if (!user) {
         setLoading(false);
         return;
       }
-    } catch {
 
-      // Ignore IndexedDB lookup errors
-    }
+      // 5. Hydrate daily_logs from Supabase
 
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+      const { data: logRows } = await supabase
+        .from("daily_logs")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("log_date", dateToFetch)
+        .order("updated_at", { ascending: false })
+        .limit(1);
 
-    const { data: logRows } = await supabase
-      .from("daily_logs")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("log_date", dateToFetch)
-      .limit(1);
+      if (seq !== fetchSeqRef.current) return;
 
-    const log = logRows?.[0];
+      const log = logRows?.[0];
 
-    if (log || foundSideData) {
-      setIsExistingLog(true);
-      if (log) {
-        applyRecordToState(log);
+      if (log || foundSideData) {
+        setIsExistingLog(true);
+        if (log) {
+          applyRecordToState(log);
+        } else {
+          resetDailyLogFields();
+        }
+      } else {
+        setIsExistingLog(false);
+        resetForm();
       }
-    } else {
-      setIsExistingLog(false);
-      resetForm();
-    }
-    setLoading(false);
-  };
+      setLoading(false);
+    },
+    [supabase, applyRecordToState, resetDailyLogFields, resetForm],
+  );
 
   useEffect(() => {
     async function init() {
@@ -1411,10 +2183,11 @@ export default function LogPage() {
       fetchExistingLog(targetDate);
     }
     init();
-  }, []);
+  }, [supabase, fetchExistingLog]);
 
   const handleDateScroll = (days: number) => {
     if (!selectedDate) return;
+    flushPendingSideSaves();
     const newDate = format(addDays(parseISO(selectedDate), days), "yyyy-MM-dd");
     setSelectedDate(newDate);
     fetchExistingLog(newDate);
@@ -1422,11 +2195,13 @@ export default function LogPage() {
 
   const handleDirectDateSelect = (dateStr: string) => {
     if (dateStr === selectedDate) return;
+    flushPendingSideSaves();
     setSelectedDate(dateStr);
     fetchExistingLog(dateStr);
   };
 
   const handleJumpToToday = () => {
+    flushPendingSideSaves();
     const todayStr = format(new Date(), "yyyy-MM-dd");
     setSelectedDate(todayStr);
     fetchExistingLog(todayStr);
@@ -1448,8 +2223,10 @@ export default function LogPage() {
   }, [selectedDate]);
 
   const handleCopyYesterday = async () => {
+    if (!selectedDate) return;
     setLoading(true);
     setMessage("");
+
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -1459,40 +2236,159 @@ export default function LogPage() {
     }
 
     const yesterday = format(subDays(parseISO(selectedDate), 1), "yyyy-MM-dd");
-    const { data, error } = await supabase
-      .from("daily_logs")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("log_date", yesterday)
-      .maybeSingle();
 
-    if (error || !data) {
+    const [
+      { data: logRows },
+      { data: allActivities },
+      { data: allIntimacy },
+      { data: allHNotes },
+    ] = await Promise.all([
+      supabase
+        .from("daily_logs")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("log_date", yesterday)
+        .order("updated_at", { ascending: false })
+        .limit(1),
+      supabase.from("activity_entries").select("*").eq("user_id", user.id),
+      supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
+      supabase.from("husband_notes").select("*").eq("user_id", user.id),
+    ]);
+
+    let yLog: Record<string, any> | null = logRows?.[0] || null;
+
+    if (!yLog) {
+      try {
+        const yDraft = await getLocalDraft(`daily_logs_${yesterday}`);
+        if (yDraft?.payload) {
+          yLog = yDraft.payload as Record<string, any>;
+        }
+      } catch {
+
+        // Ignore IndexedDB errors
+
+      }
+    }
+
+    const yActivityRows = (allActivities || []).filter(
+      (row: any) => (row.date || row.entry_date || row.log_date) === yesterday,
+    );
+    const yActivity: LocalActivityRecord | null =
+      yActivityRows.length > 0
+        ? parseActivityRows(yActivityRows)
+        : getLocalActivity(user.id, yesterday);
+
+    const yIntimacyRow = (allIntimacy || []).find(
+      (row: any) => (row.entry_date || row.date || row.log_date) === yesterday,
+    );
+    const yIntimacy: LocalIntimacyRecord | null = yIntimacyRow
+      ? parseIntimacyRow(yIntimacyRow)
+      : getLocalIntimacy(user.id, yesterday);
+
+    const yHNoteRow = (allHNotes || []).find(
+      (row: any) => (row.date || row.entry_date || row.log_date) === yesterday,
+    );
+    const yPartnerNote =
+      yHNoteRow?.content || getLocalPartnerNote(user.id, yesterday) || "";
+
+    const hasYActivity = Boolean(
+      yActivity &&
+      (yActivity.activities.length > 0 ||
+        yActivity.duration !== "" ||
+        yActivity.intensity !== ""),
+    );
+    const hasYIntimacy = Boolean(
+      yIntimacy &&
+      (yIntimacy.activities.length > 0 ||
+        yIntimacy.libido !== "" ||
+        yIntimacy.orgasm !== null),
+    );
+    const hasYPartnerNote = Boolean(
+      !isPrivateMode && stripHtmlToPlainText(yPartnerNote),
+    );
+
+    if (!yLog && !hasYActivity && !hasYIntimacy && !hasYPartnerNote) {
       setMessage("No log found for yesterday.");
       setLoading(false);
       return;
     }
 
     markEdited();
-    if (data.symptoms)
-      setSelectedSymptoms(
-        Array.isArray(data.symptoms)
-          ? data.symptoms
-          : typeof data.symptoms === "string"
-            ? data.symptoms.split(",").map((s: string) => s.trim())
-            : [],
-      );
-    if (data.mood) setSelectedMoods(data.mood.split(", "));
-    if (data.flow) setSelectedFlow(data.flow);
-    if (data.is_spotting) setIsSpotting(data.is_spotting);
-    if (data.cravings) setCravingText(data.cravings);
 
-    setOpenSections((prev) => ({
-      ...prev,
-      symptoms: Boolean(data.symptoms && data.symptoms.length > 0),
-      moods: Boolean(data.mood),
-      cravings: Boolean(data.cravings),
-    }));
-    setMessage("Yesterday's symptoms copied and saved.");
+    const nextOpen: Record<string, boolean> = { ...openSections };
+
+    if (yLog) {
+
+      // Intentionally do NOT copy is_period_start / is_period_end so cycle boundaries stay accurate
+
+      setSelectedFlow(yLog.flow || "");
+      setIsSpotting(Boolean(yLog.is_spotting));
+      setPeriodColor({
+        name: yLog.period_color || "",
+        hex: yLog.period_color_hex || "",
+      });
+
+      const copiedMoods = parseStringArray(yLog.mood);
+      const copiedSymptoms = parseStringArray(yLog.symptoms);
+      setSelectedMoods(copiedMoods);
+      setSelectedSymptoms(copiedSymptoms);
+
+      setDischargeType(yLog.discharge || "");
+      setDischargeConsistency(yLog.discharge_consistency || "");
+      setDischargeAmount(yLog.discharge_amount || "");
+      setDischargeOdor(yLog.discharge_odor || "");
+
+      setCravingText(yLog.cravings || "");
+      setWhatYouNeed(yLog.what_you_need_note || "");
+      setGeneralNote(yLog.note || "");
+
+      if (yLog.flow || yLog.is_spotting || yLog.period_color)
+        nextOpen.period = true;
+      if (copiedMoods.length > 0) nextOpen.moods = true;
+      if (copiedSymptoms.length > 0) nextOpen.symptoms = true;
+      if (
+        yLog.discharge ||
+        yLog.discharge_consistency ||
+        yLog.discharge_amount ||
+        yLog.discharge_odor
+      ) {
+        nextOpen.discharge = true;
+      }
+      if (stripHtmlToPlainText(yLog.cravings || "")) nextOpen.cravings = true;
+      if (
+        stripHtmlToPlainText(yLog.what_you_need_note || "") ||
+        stripHtmlToPlainText(yLog.note || "")
+      ) {
+        nextOpen.notes = true;
+      }
+    }
+
+    if (hasYActivity && yActivity) {
+      setActivityActs(yActivity.activities);
+      setActivityDuration(yActivity.duration);
+      setActivityIntensity(yActivity.intensity);
+      nextOpen.activity = true;
+      await syncActivityToDb(selectedDate, yActivity);
+    }
+
+    if (hasYIntimacy && yIntimacy) {
+      setIntimacyActs(yIntimacy.activities);
+      setLibido(yIntimacy.libido);
+      setOrgasm(yIntimacy.orgasm);
+      nextOpen.intimacy = true;
+      await syncIntimacyToDb(selectedDate, yIntimacy);
+    }
+
+    if (hasYPartnerNote) {
+      setHusbandNote(yPartnerNote);
+      nextOpen.notes = true;
+      await syncPartnerNoteToDb(selectedDate, yPartnerNote);
+    }
+
+    setOpenSections(nextOpen);
+    setMessage(
+      "Yesterday's full log copied across all sections and autosaved. ✨",
+    );
     setLoading(false);
   };
 
@@ -1529,9 +2425,14 @@ export default function LogPage() {
 
   const appendCraving = (item: string) => {
     markEdited();
-    const current = cravingText.trim();
-    if (!current.includes(item)) {
-      setCravingText(current ? `${current}, ${item}` : item);
+    const plain = stripHtmlToPlainText(cravingText);
+    const alreadyExists = plain
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .includes(item.toLowerCase());
+
+    if (!alreadyExists) {
+      setCravingText((prev) => appendItemToRichHtml(prev, item));
     }
   };
 
@@ -1543,32 +2444,60 @@ export default function LogPage() {
     )
       return;
     setLoading(true);
+    if (partnerNoteTimerRef.current) clearTimeout(partnerNoteTimerRef.current);
+    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+    if (intimacyTimerRef.current) clearTimeout(intimacyTimerRef.current);
+
     await clearDraft();
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (user) {
       saveLocalPartnerNote(user.id, selectedDate, "");
+      saveLocalActivity(user.id, selectedDate, null);
+      saveLocalIntimacy(user.id, selectedDate, null);
+
       await supabase
         .from("daily_logs")
         .delete()
         .eq("user_id", user.id)
         .eq("log_date", selectedDate);
-      await supabase
-        .from("intimacy_entries")
-        .delete()
-        .eq("user_id", user.id)
-        .eq("entry_date", selectedDate);
 
-      const { data: userNotes } = await supabase
-        .from("husband_notes")
-        .select("*")
-        .eq("user_id", user.id);
-      const match = (userNotes || []).find(
-        (n: any) => (n.date || n.entry_date || n.log_date) === selectedDate,
-      );
-      if (match?.id) {
-        await supabase.from("husband_notes").delete().eq("id", match.id);
+      const [
+        { data: allIntimacy },
+        { data: allActivities },
+        { data: allNotes },
+      ] = await Promise.all([
+        supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
+        supabase.from("activity_entries").select("*").eq("user_id", user.id),
+        supabase.from("husband_notes").select("*").eq("user_id", user.id),
+      ]);
+
+      for (const row of allIntimacy || []) {
+        if (
+          (row.entry_date || row.date || row.log_date) === selectedDate &&
+          row.id
+        ) {
+          await supabase.from("intimacy_entries").delete().eq("id", row.id);
+        }
+      }
+
+      for (const row of allActivities || []) {
+        if (
+          (row.date || row.entry_date || row.log_date) === selectedDate &&
+          row.id
+        ) {
+          await supabase.from("activity_entries").delete().eq("id", row.id);
+        }
+      }
+
+      for (const row of allNotes || []) {
+        if (
+          (row.date || row.entry_date || row.log_date) === selectedDate &&
+          row.id
+        ) {
+          await supabase.from("husband_notes").delete().eq("id", row.id);
+        }
       }
 
       setMessage("Log deleted successfully. ✨");
@@ -1587,49 +2516,32 @@ export default function LogPage() {
 
     if (partnerNoteTimerRef.current) {
       clearTimeout(partnerNoteTimerRef.current);
+      partnerNoteTimerRef.current = null;
+    }
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+    }
+    if (intimacyTimerRef.current) {
+      clearTimeout(intimacyTimerRef.current);
+      intimacyTimerRef.current = null;
     }
 
     const success = await saveEntry(generatePayload(), true);
-    await syncPartnerNoteToDb(selectedDate, husbandNote);
 
-    if (isOnline) {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user && (intimacyActs.length > 0 || libido || orgasm !== null)) {
-        const { data: allIntimacy } = await supabase
-          .from("intimacy_entries")
-          .select("*")
-          .eq("user_id", user.id);
-
-        const existingIntimacy = (allIntimacy || []).find(
-          (row: any) => (row.entry_date || row.date) === selectedDate,
-        );
-
-
-        const intimacyTimestamps = buildSyncTimestamps(existingIntimacy);
-
-        const intimacyPayload = {
-          user_id: user.id,
-          entry_date: selectedDate,
-          activities: intimacyActs,
-          libido_level: libido || null,
-          orgasm_reached: orgasm,
-          created_at: intimacyTimestamps.created_at,
-          updated_at: intimacyTimestamps.updated_at,
-        };
-
-        if (existingIntimacy?.id) {
-          await supabase
-            .from("intimacy_entries")
-            .update(intimacyPayload)
-            .eq("id", existingIntimacy.id);
-        } else {
-          await supabase.from("intimacy_entries").insert([intimacyPayload]);
-        }
-      }
-    }
-
+    await Promise.all([
+      syncPartnerNoteToDb(selectedDate, husbandNote),
+      syncActivityToDb(selectedDate, {
+        activities: activityActs,
+        duration: activityDuration,
+        intensity: activityIntensity,
+      }),
+      syncIntimacyToDb(selectedDate, {
+        activities: intimacyActs,
+        libido,
+        orgasm,
+      }),
+    ]);
 
     if (success && !isOnline) {
       setMessage("Saved safely to device! Will sync when reconnected.");
@@ -1653,7 +2565,6 @@ export default function LogPage() {
     setLoading(false);
   };
 
-
   const isTodaySelected =
     selectedDate &&
     format(parseISO(selectedDate), "yyyy-MM-dd") ===
@@ -1667,15 +2578,29 @@ export default function LogPage() {
     .filter(Boolean)
     .join(" • ");
 
-  const safeSymptomList = Array.isArray(selectedSymptoms)
-    ? selectedSymptoms
-    : typeof selectedSymptoms === "string"
-      ? (selectedSymptoms as string)
-          .replace(/[{}"[\]]/g, "")
-          .split(",")
-          .filter(Boolean)
-      : [];
+  const activitySummaryBadge = [
+    activityActs.length > 0 ? `${activityActs.length} selected` : null,
+    activityDuration.trim() ? `${activityDuration.trim()}m` : null,
+    activityIntensity || null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
+  const intimacySummaryBadge = [
+    intimacyActs.length > 0 ? `${intimacyActs.length} selected` : null,
+    libido ? `Libido: ${libido}` : null,
+    orgasm !== null ? (orgasm ? "Orgasm: Yes" : "Orgasm: No") : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  const safeSymptomList = parseStringArray(selectedSymptoms);
+  const cravingPlainText = stripHtmlToPlainText(cravingText);
+  const hasAnyNotes = Boolean(
+    stripHtmlToPlainText(whatYouNeed) ||
+    (!isPrivateMode && stripHtmlToPlainText(husbandNote)) ||
+    stripHtmlToPlainText(generalNote),
+  );
 
   return (
     <div className="animate-in fade-in duration-300 max-w-[820px] mx-auto pb-14 text-ink">
@@ -1782,7 +2707,6 @@ export default function LogPage() {
           </div>
         )}
 
-
         <div className="mt-3 pt-3 border-t border-line/70 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {!isTodaySelected && selectedDate && (
@@ -1805,7 +2729,6 @@ export default function LogPage() {
             </button>
           </div>
 
-
           <button
             type="button"
             onClick={handleCopyYesterday}
@@ -1826,7 +2749,6 @@ export default function LogPage() {
             />
           ))}
         </div>
-
       ) : (
         <form onSubmit={handleSave}>
           <Accordion
@@ -1870,7 +2792,6 @@ export default function LogPage() {
                   )}
                 </button>
 
-
                 <button
                   type="button"
                   onClick={() => {
@@ -1902,7 +2823,6 @@ export default function LogPage() {
                 </button>
               </div>
 
-
               <div className="pt-5 border-t border-line">
                 <label className="block text-[11px] font-bold text-muted mb-3 uppercase tracking-[0.12em]">
                   Flow Intensity
@@ -1925,8 +2845,9 @@ export default function LogPage() {
                       onClick={() => {
                         markEdited();
                         if (f === "Spotting") {
-                          setIsSpotting(!isSpotting);
-                          setSelectedFlow(isSpotting ? "" : f);
+                          const nextSpotting = !isSpotting;
+                          setIsSpotting(nextSpotting);
+                          setSelectedFlow(nextSpotting ? f : "");
                         } else {
                           setSelectedFlow(f === selectedFlow ? "" : f);
                           setIsSpotting(false);
@@ -1936,7 +2857,6 @@ export default function LogPage() {
                   ))}
                 </div>
               </div>
-
 
               <div className="pt-5 border-t border-line">
                 <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
@@ -1955,7 +2875,6 @@ export default function LogPage() {
                     )}
                   </div>
 
-
                   <button
                     type="button"
                     onClick={() => setShowCustomColor(!showCustomColor)}
@@ -1967,7 +2886,6 @@ export default function LogPage() {
                     </span>
                   </button>
                 </div>
-
 
                 {showCustomColor && (
                   <div className="flex items-center gap-3 mb-3 p-3.5 bg-slate-50 rounded-xl border border-line">
@@ -2001,7 +2919,9 @@ export default function LogPage() {
                         key={c.name}
                         onClick={() => {
                           markEdited();
-                          setPeriodColor(c);
+                          setPeriodColor(
+                            isSelected ? { name: "", hex: "" } : c,
+                          );
                         }}
                         className={`flex items-center gap-2.5 p-2 rounded-lg border transition-all text-left cursor-pointer ${
                           isSelected
@@ -2024,7 +2944,6 @@ export default function LogPage() {
             </div>
           </Accordion>
 
-
           <Accordion
             title="Mood & Feelings"
             subtitle="Emotional reflections & affective state"
@@ -2045,7 +2964,9 @@ export default function LogPage() {
                   selected={selectedMoods.includes("Fine")}
                   onClick={() => {
                     markEdited();
-                    setSelectedMoods(["Fine"]);
+                    setSelectedMoods(
+                      selectedMoods.includes("Fine") ? [] : ["Fine"],
+                    );
                   }}
                 />
               </div>
@@ -2064,7 +2985,6 @@ export default function LogPage() {
               </div>
             </div>
           </Accordion>
-
 
           <Accordion
             title="Physical Symptoms"
@@ -2086,7 +3006,9 @@ export default function LogPage() {
                   selected={safeSymptomList.includes("None")}
                   onClick={() => {
                     markEdited();
-                    setSelectedSymptoms(["None"]);
+                    setSelectedSymptoms(
+                      safeSymptomList.includes("None") ? [] : ["None"],
+                    );
                   }}
                 />
 
@@ -2111,7 +3033,6 @@ export default function LogPage() {
                   )}
                 </div>
               </div>
-
 
               <div className="grid grid-cols-1 gap-3.5">
                 {Object.entries(SYMPTOMS).map(([category, items]) => {
@@ -2164,11 +3085,19 @@ export default function LogPage() {
             </div>
           </Accordion>
 
-
           <Accordion
             title="Vaginal Discharge"
             subtitle="Cervical fluid observation, consistency, amount & odor"
-            badge={dischargeType || undefined}
+            badge={
+              [
+                dischargeType,
+                dischargeConsistency,
+                dischargeAmount,
+                dischargeOdor,
+              ]
+                .filter(Boolean)
+                .join(" • ") || undefined
+            }
             icon={Droplet}
             iconColor="text-blue-400"
             isOpen={openSections.discharge}
@@ -2194,7 +3123,6 @@ export default function LogPage() {
                 </div>
               </div>
 
-
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-line">
                 <div>
                   <label className="block text-[11px] font-bold text-muted mb-1.5">
@@ -2209,10 +3137,13 @@ export default function LogPage() {
                     }}
                     className="w-full p-2.5 border border-line rounded-xl text-[12px] font-medium text-ink bg-slate-50 outline-none focus:bg-white focus:border-[#d990a8] transition-colors cursor-pointer"
                   >
-                    <option value="">Not noted</option> <option>Thick</option>{" "}
-                    <option>Thin</option> <option>Stretchy</option>{" "}
-                    <option>Sticky</option> <option>Watery</option>{" "}
-                    <option>Jelly-like</option>
+                    <option value="">Not noted</option>
+                    <option value="Thick">Thick</option>
+                    <option value="Thin">Thin</option>
+                    <option value="Stretchy">Stretchy</option>
+                    <option value="Sticky">Sticky</option>
+                    <option value="Watery">Watery</option>
+                    <option value="Jelly-like">Jelly-like</option>
                   </select>
                 </div>
                 <div>
@@ -2228,9 +3159,11 @@ export default function LogPage() {
                     }}
                     className="w-full p-2.5 border border-line rounded-xl text-[12px] font-medium text-ink bg-slate-50 outline-none focus:bg-white focus:border-[#d990a8] transition-colors cursor-pointer"
                   >
-                    <option value="">Not noted</option> <option>Light</option>{" "}
-                    <option>Moderate</option> <option>Heavy</option>{" "}
-                    <option>Excessive</option>
+                    <option value="">Not noted</option>
+                    <option value="Light">Light</option>
+                    <option value="Moderate">Moderate</option>
+                    <option value="Heavy">Heavy</option>
+                    <option value="Excessive">Excessive</option>
                   </select>
                 </div>
                 <div>
@@ -2246,21 +3179,22 @@ export default function LogPage() {
                     }}
                     className="w-full p-2.5 border border-line rounded-xl text-[12px] font-medium text-ink bg-slate-50 outline-none focus:bg-white focus:border-[#d990a8] transition-colors cursor-pointer"
                   >
-                    <option value="">None / Normal</option>{" "}
-                    <option>Unusual odor</option> <option>Strong odor</option>{" "}
-                    <option>Fishy</option> <option>Metallic</option>{" "}
-                    <option>Sweet</option>
+                    <option value="">None / Normal</option>
+                    <option value="Unusual odor">Unusual odor</option>
+                    <option value="Strong odor">Strong odor</option>
+                    <option value="Fishy">Fishy</option>
+                    <option value="Metallic">Metallic</option>
+                    <option value="Sweet">Sweet</option>
                   </select>
                 </div>
               </div>
             </div>
           </Accordion>
 
-
           <Accordion
             title="Food Cravings"
             subtitle="Metabolic & taste preferences today"
-            badge={cravingText.trim() ? "Logged" : undefined}
+            badge={cravingPlainText ? "Logged" : undefined}
             icon={Coffee}
             iconColor="text-[#a56c81]"
             isOpen={openSections.cravings}
@@ -2268,13 +3202,14 @@ export default function LogPage() {
           >
             <div className="pt-4">
               <p className="text-[12px] text-muted mb-3">
-                Tap any preset chip below to append it, or type your own
-                cravings directly.
+                Tap any preset chip below to append it, or write and format your
+                cravings directly below.
               </p>
               <div className="flex flex-wrap gap-2 mb-4 p-3.5 rounded-xl bg-slate-50 border border-line">
                 {CRAVINGS.map((c) => {
-                  const isAdded = cravingText
-                    .toLowerCase()
+                  const isAdded = cravingPlainText
+                    .split(",")
+                    .map((s) => s.trim().toLowerCase())
                     .includes(c.toLowerCase());
                   return (
                     <button
@@ -2287,32 +3222,32 @@ export default function LogPage() {
                           : "bg-white border-line text-muted hover:bg-[#fff0f3] hover:border-[#d990a8] hover:text-[#9e5872]"
                       }`}
                     >
-                      <Plus className="w-3 h-3" /> {c}
+                      {isAdded ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Plus className="w-3 h-3" />
+                      )}{" "}
+                      {c}
                     </button>
                   );
                 })}
               </div>
-              <textarea
+              <RichTextEditor
                 value={cravingText}
-                onChange={(e) => {
+                onChange={(html) => {
                   markEdited();
-                  setCravingText(e.target.value);
+                  setCravingText(html);
                 }}
-                placeholder="E.g., Sweet, Chocolate, Ice cream, Pizza..."
-                className="w-full min-h-[84px] p-3.5 border border-line rounded-xl outline-none focus:bg-white focus:border-[#d990a8] text-[13px] text-ink bg-slate-50 resize-y transition-colors"
+                minHeightClass="min-h-[100px]"
+                placeholder="E.g., Sweet, Chocolate, Ice cream, Pizza, warm soups..."
               />
             </div>
           </Accordion>
 
-
           <Accordion
             title="Physical Activity"
             subtitle="Movement, workouts & restorative rest"
-            badge={
-              activityActs.length > 0
-                ? `${activityActs.length} selected`
-                : undefined
-            }
+            badge={activitySummaryBadge || undefined}
             icon={Wind}
             iconColor="text-muted"
             isOpen={openSections.activity}
@@ -2325,9 +3260,7 @@ export default function LogPage() {
                     key={a}
                     label={a}
                     selected={activityActs.includes(a)}
-                    onClick={() =>
-                      toggleArrayItem(a, activityActs, setActivityActs)
-                    }
+                    onClick={() => handleActivityToggle(a)}
                   />
                 ))}
               </div>
@@ -2338,8 +3271,11 @@ export default function LogPage() {
                   </label>
                   <input
                     type="number"
+                    min={0}
                     value={activityDuration}
-                    onChange={(e) => setActivityDuration(e.target.value)}
+                    onChange={(e) =>
+                      handleActivityDurationChange(e.target.value)
+                    }
                     placeholder="e.g. 45"
                     className="w-full p-2.5 border border-line rounded-xl text-[12px] font-medium text-ink bg-slate-50 outline-none focus:bg-white focus:border-[#d990a8] transition-colors"
                   />
@@ -2351,28 +3287,27 @@ export default function LogPage() {
                   <select
                     value={activityIntensity}
                     aria-label="Activity Intensity"
-                    onChange={(e) => setActivityIntensity(e.target.value)}
+                    onChange={(e) =>
+                      handleActivityIntensityChange(e.target.value)
+                    }
                     className="w-full p-2.5 border border-line rounded-xl text-[12px] font-medium text-ink bg-slate-50 outline-none focus:bg-white focus:border-[#d990a8] transition-colors cursor-pointer"
                   >
-                    <option value="">Not specified</option>{" "}
-                    <option>Very Low</option> <option>Low</option>{" "}
-                    <option>Moderate</option> <option>High</option>{" "}
-                    <option>Maximum Effort</option>
+                    <option value="">Not specified</option>
+                    <option value="Very Low">Very Low</option>
+                    <option value="Low">Low</option>
+                    <option value="Moderate">Moderate</option>
+                    <option value="High">High</option>
+                    <option value="Maximum Effort">Maximum Effort</option>
                   </select>
                 </div>
               </div>
             </div>
           </Accordion>
 
-
           <Accordion
             title="Sex & Sex Drive"
             subtitle="Strictly private • Excluded from clinical & dashboard exports"
-            badge={
-              intimacyActs.length > 0 || libido || orgasm !== null
-                ? "Private Log"
-                : undefined
-            }
+            badge={intimacySummaryBadge || undefined}
             icon={Heart}
             iconColor="text-[#d990a8]"
             isOpen={openSections.intimacy}
@@ -2397,14 +3332,11 @@ export default function LogPage() {
                       key={a}
                       label={a}
                       selected={intimacyActs.includes(a)}
-                      onClick={() =>
-                        toggleArrayItem(a, intimacyActs, setIntimacyActs)
-                      }
+                      onClick={() => handleIntimacyActToggle(a)}
                     />
                   ))}
                 </div>
               </div>
-
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-line">
                 <div>
@@ -2417,7 +3349,7 @@ export default function LogPage() {
                         key={l}
                         label={l}
                         selected={libido === l}
-                        onClick={() => setLibido(l === libido ? "" : l)}
+                        onClick={() => handleLibidoToggle(l)}
                       />
                     ))}
                   </div>
@@ -2430,31 +3362,25 @@ export default function LogPage() {
                     <Chip
                       label="Yes"
                       selected={orgasm === true}
-                      onClick={() => setOrgasm(orgasm === true ? null : true)}
+                      onClick={() => handleOrgasmToggle(true)}
                     />
                     <Chip
                       label="No"
                       selected={orgasm === false}
-                      onClick={() => setOrgasm(orgasm === false ? null : false)}
+                      onClick={() => handleOrgasmToggle(false)}
                     />
                   </div>
                 </div>
               </div>
             </div>
           </Accordion>
-          
 
           {/* PERSONAL NOTES SECTION */}
-
-
+          
           <Accordion
             title="Personal Notes"
             subtitle="Self-care needs, private partner notes & daily reflections"
-            badge={
-              whatYouNeed.trim() || husbandNote.trim() || generalNote.trim()
-                ? "Written"
-                : undefined
-            }
+            badge={hasAnyNotes ? "Written" : undefined}
             icon={AlignLeft}
             iconColor="text-ink"
             isOpen={openSections.notes}
@@ -2481,7 +3407,6 @@ export default function LogPage() {
                 />
               </div>
 
-
               {!isPrivateMode && (
                 <div className="p-4 rounded-xl bg-[#fff8fa] border border-[#f4c2c2] space-y-2">
                   <div>
@@ -2502,7 +3427,6 @@ export default function LogPage() {
                   />
                 </div>
               )}
-
 
               <div className="p-4 rounded-xl bg-slate-50 border border-line space-y-2">
                 <div>
@@ -2526,7 +3450,6 @@ export default function LogPage() {
             </div>
           </Accordion>
 
-
           {message && (
             <div className="mb-5 p-3.5 rounded-xl text-center font-bold text-[13px] bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] shadow-soft animate-in fade-in duration-200">
               {message}
@@ -2544,7 +3467,6 @@ export default function LogPage() {
                 <Trash2 className="w-4 h-4" /> Delete Log
               </button>
             )}
-
 
             <button
               type="submit"
@@ -2566,4 +3488,3 @@ export default function LogPage() {
     </div>
   );
 }
-

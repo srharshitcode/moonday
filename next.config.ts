@@ -11,11 +11,34 @@ const withPWA = withPWAInit({
   reloadOnOnline: false,
 });
 
-
-
 const nextConfig: NextConfig = {
-
   reactStrictMode: true,
+
+
+  reactCompiler: true,
+
+
+  images: {
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 60 * 60 * 24 * 30,
+  },
+  compress: true,
+  poweredByHeader: false,
+
+  compiler: {
+    removeConsole:
+      process.env.NODE_ENV === "production"
+        ? { exclude: ["error", "warn"] }
+        : false,
+  },
+
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "date-fns",
+      "@supabase/supabase-js",
+    ],
+  },
 
   turbopack: {
     rules: {

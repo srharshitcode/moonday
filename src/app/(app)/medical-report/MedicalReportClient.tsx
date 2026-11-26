@@ -936,6 +936,7 @@ export default function MedicalReportPage() {
     } catch {
 
       // Ignore storage errors
+
     }
   }, []);
 
@@ -952,7 +953,9 @@ export default function MedicalReportPage() {
           JSON.stringify(updated),
         );
       } catch {
+        
         // Ignore storage errors
+        
       }
       return updated;
     });

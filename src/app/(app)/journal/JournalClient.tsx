@@ -74,6 +74,8 @@ import {
   Shuffle,
   Music,
   Upload,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -82,7 +84,737 @@ import {
   NetworkStatusBanner,
 } from "@/components/NetworkResilience";
 import { buildSyncTimestamps } from "@/utils/offlineTimestamps";
+import { readInstantCache, writeInstantCache } from "@/utils/sanctuaryCache";
 
+// ============================================================================
+// CUSTOM MOONDAY DUOTONE SVG EMBLEMS 
+// ============================================================================
+
+type SanctuaryGlyphName =
+  | "journal"
+  | "leaf"
+  | "sparkle"
+  | "crescent"
+  | "blossom"
+  | "droplet"
+  | "wave"
+  | "flame"
+  | "pine"
+  | "sun"
+  | "cloudSun"
+  | "rain"
+  | "breeze"
+  | "candle"
+  | "innerWinter"
+  | "sprout"
+  | "innerSummer"
+  | "autumnLeaf"
+  | "batteryLow"
+  | "balance"
+  | "bolt"
+  | "mug"
+  | "hourglass"
+  | "heart"
+  | "mirror"
+  | "dove"
+  | "envelope"
+  | "lifebuoy"
+  | "compass"
+  | "brain"
+  | "circle"
+  | "shield"
+  | "flashlight"
+  | "calendar"
+  | "home"
+  | "laptop"
+  | "trophy"
+  | "gear"
+  | "diamond"
+  | "mic"
+  | "telescope"
+  | "ribbon"
+  | "hearts"
+  | "speech"
+  | "users"
+  | "pillar"
+  | "books"
+  | "quill"
+  | "crystal"
+  | "refresh"
+  | "lotus"
+  | "stars";
+
+const SanctuaryGlyph = ({
+  name,
+  className = "w-3.5 h-3.5",
+  color,
+}: {
+  name: SanctuaryGlyphName;
+  className?: string;
+  color?: string;
+}) => {
+  const shared = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: color || "currentColor",
+    strokeWidth: 1.75,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className: `inline-block shrink-0 ${className}`,
+    "aria-hidden": true as const,
+  };
+
+  switch (name) {
+    case "journal":
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="3"
+            width="15"
+            height="18"
+            rx="3"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M8 3v18M12 8h4M12 12h4M12 16h2.5" />
+        </svg>
+      );
+    case "leaf":
+      return (
+        <svg {...shared}>
+          <path
+            d="M19 4C11 4 6 9 6 17c8 0 13-5 13-13Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M5 19c2.5-2.5 5.5-5.5 9-9" />
+        </svg>
+      );
+    case "sparkle":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6-5.6-1.9 5.6-1.9L12 3Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M19 3v3M20.5 4.5h-3M5 17v2.5M6.25 18.25h-2.5" />
+        </svg>
+      );
+    case "crescent":
+      return (
+        <svg {...shared}>
+          <path
+            d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M16.5 6.5l.7 1.4 1.4.7-1.4.7-.7 1.4-.7-1.4-1.4-.7 1.4-.7.7-1.4Z" />
+        </svg>
+      );
+    case "blossom":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="2.2"
+            fill="currentColor"
+            fillOpacity="0.28"
+          />
+          <path
+            d="M12 4.5a2.8 2.8 0 0 1 2.4 4.2A2.8 2.8 0 0 1 18.5 13a2.8 2.8 0 0 1-3.3 3.7A2.8 2.8 0 0 1 12 19.5a2.8 2.8 0 0 1-3.2-2.8A2.8 2.8 0 0 1 5.5 13a2.8 2.8 0 0 1 4.1-4.3A2.8 2.8 0 0 1 12 4.5Z"
+            fill="currentColor"
+            fillOpacity="0.12"
+          />
+        </svg>
+      );
+    case "droplet":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3.5C12 3.5 6.5 10 6.5 14.2a5.5 5.5 0 0 0 11 0C17.5 10 12 3.5 12 3.5Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5" />
+        </svg>
+      );
+    case "wave":
+      return (
+        <svg {...shared}>
+          <path d="M3 10c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+          <path d="M3 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+          <path
+            d="M5 19c1.8-1.4 3.6-1.4 5.4 0 1.8 1.4 3.6 1.4 5.4 0"
+            opacity="0.65"
+          />
+        </svg>
+      );
+    case "flame":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3c2.5 3 5.5 5.6 5.5 10a5.5 5.5 0 1 1-11 0c0-2.7 1.4-4.8 2.8-6.4.2 1.7 1.2 2.8 2.4 2.8-.6-2.4-.5-4.4.3-6.4Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+        </svg>
+      );
+    case "pine":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3l-5 7h3l-4 7h12l-4-7h3l-5-7Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M12 17v4M9.5 21h5" />
+        </svg>
+      );
+    case "sun":
+    case "innerSummer":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="4.2"
+            fill="currentColor"
+            fillOpacity="0.2"
+          />
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+        </svg>
+      );
+    case "cloudSun":
+      return (
+        <svg {...shared}>
+          <path d="M12 4V2.5M17.2 6.2l1.1-1.1M7.2 6.8A3.8 3.8 0 0 1 14 7.5" />
+          <path
+            d="M7.5 18.5h9a3.5 3.5 0 0 0 .4-7 4.8 4.8 0 0 0-9.2-1A3.6 3.6 0 0 0 7.5 18.5Z"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+        </svg>
+      );
+    case "rain":
+      return (
+        <svg {...shared}>
+          <path
+            d="M7 14h9.5a3.2 3.2 0 0 0 .4-6.4 4.6 4.6 0 0 0-8.9-1A3.4 3.4 0 0 0 7 14Z"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+          <path d="M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5" />
+        </svg>
+      );
+    case "breeze":
+      return (
+        <svg {...shared}>
+          <path d="M3 9h10.5a2.5 2.5 0 1 0-2.4-3" />
+          <path d="M3 13.5h14a2.5 2.5 0 1 1-2.4 3" />
+          <path d="M5 17.5h6" opacity="0.7" />
+        </svg>
+      );
+    case "candle":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3.5c1.5 1.8 2 3.2 2 4.3a2 2 0 1 1-4 0c0-1.1.5-2.5 2-4.3Z"
+            fill="currentColor"
+            fillOpacity="0.22"
+          />
+          <rect
+            x="8"
+            y="12"
+            width="8"
+            height="9"
+            rx="1.5"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M12 9.8V12" />
+        </svg>
+      );
+    case "innerWinter":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3.5C12 3.5 7 9.6 7 13.8a5 5 0 0 0 10 0C17 9.6 12 3.5 12 3.5Z"
+            fill="currentColor"
+            fillOpacity="0.22"
+          />
+          <path d="M12 10.5v5.5M9.8 13.2h4.4" />
+        </svg>
+      );
+    case "sprout":
+      return (
+        <svg {...shared}>
+          <path d="M12 20V11" />
+          <path
+            d="M12 12c0-4.2 3-7 7-7 0 4.2-3 7-7 7Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path
+            d="M12 14c0-3.2-2.4-5.5-5.8-5.5 0 3.2 2.4 5.5 5.8 5.5Z"
+            fill="currentColor"
+            fillOpacity="0.12"
+          />
+          <path d="M8 20h8" />
+        </svg>
+      );
+    case "autumnLeaf":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3l2.2 4.3 4.3-1-1.7 4.2 3.2 2.5-4.2 1.2.6 3.3-4.4-1.8-4.4 1.8.6-3.3L4 13l3.2-2.5-1.7-4.2 4.3 1L12 3Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M12 16v5" />
+        </svg>
+      );
+    case "batteryLow":
+      return (
+        <svg {...shared}>
+          <rect
+            x="3"
+            y="7.5"
+            width="16"
+            height="9"
+            rx="2"
+            fill="currentColor"
+            fillOpacity="0.12"
+          />
+          <path d="M21 10.5v3M7 10.5v3" />
+        </svg>
+      );
+    case "balance":
+      return (
+        <svg {...shared}>
+          <path d="M12 4v16M7 20h10M5 8h14" />
+          <path
+            d="M5 8l-2.5 5.5a3 3 0 0 0 5 0L5 8ZM19 8l-2.5 5.5a3 3 0 0 0 5 0L19 8Z"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+        </svg>
+      );
+    case "bolt":
+      return (
+        <svg {...shared}>
+          <path
+            d="M13 2.5L5.5 13h5.5l-1 8.5L18.5 11H13l0-8.5Z"
+            fill="currentColor"
+            fillOpacity="0.2"
+          />
+        </svg>
+      );
+    case "mug":
+      return (
+        <svg {...shared}>
+          <path
+            d="M5 9h10v6.5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9Z"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+          <path d="M15 10.5h2a2.2 2.2 0 1 1 0 4.4h-2M8.5 5.5c0-1 .8-1.5.8-2.3M12 5.5c0-1 .8-1.5.8-2.3" />
+        </svg>
+      );
+    case "hourglass":
+      return (
+        <svg {...shared}>
+          <path d="M6.5 3.5h11M6.5 20.5h11" />
+          <path
+            d="M7.5 3.5c0 4.2 4.5 6.3 4.5 8.5s-4.5 4.3-4.5 8.5h9c0-4.2-4.5-6.3-4.5-8.5s4.5-4.3 4.5-8.5h-9Z"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+        </svg>
+      );
+    case "heart":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 20s-7-4.5-7-10a4.2 4.2 0 0 1 7-3.1A4.2 4.2 0 0 1 19 10c0 5.5-7 10-7 10Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+        </svg>
+      );
+    case "hearts":
+      return (
+        <svg {...shared}>
+          <path
+            d="M9.5 17.5S4 14 4 9.8a3.2 3.2 0 0 1 5.5-2.2A3.2 3.2 0 0 1 15 9.8c0 4.2-5.5 7.7-5.5 7.7Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M16 14.5c2.2-1.4 4-3.1 4-5.2a2.4 2.4 0 0 0-4-1.7" />
+        </svg>
+      );
+    case "mirror":
+      return (
+        <svg {...shared}>
+          <ellipse
+            cx="12"
+            cy="10"
+            rx="5.5"
+            ry="6.8"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M10 7.5l2.5-2.5M12 16.8v4.2M9.5 21h5" />
+        </svg>
+      );
+    case "dove":
+      return (
+        <svg {...shared}>
+          <path
+            d="M18.5 7.5c-2.5 0-4.2 1.2-5.2 2.5C11.8 7 9.2 5.5 6 5.5c.8 3.2 2.4 5.4 4.8 6.8-2.2 1.3-4.6 2-6.8 2 2.5 2.4 6.2 3.4 9.7 2.2 3.1-1.1 5.2-4 5.8-7.4l1.5-1.1-2.5-.5Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+        </svg>
+      );
+    case "envelope":
+      return (
+        <svg {...shared}>
+          <rect
+            x="3.5"
+            y="5.5"
+            width="17"
+            height="13"
+            rx="2.5"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M4.5 7l7.5 5.5L19.5 7" />
+        </svg>
+      );
+    case "lifebuoy":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="8.5"
+            fill="currentColor"
+            fillOpacity="0.12"
+          />
+          <circle cx="12" cy="12" r="3.5" fill="white" />
+          <path d="M6.2 6.2l3.3 3.3M14.5 14.5l3.3 3.3M17.8 6.2l-3.3 3.3M9.5 14.5l-3.3 3.3" />
+        </svg>
+      );
+    case "compass":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="8.5"
+            fill="currentColor"
+            fillOpacity="0.12"
+          />
+          <path
+            d="M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z"
+            fill="currentColor"
+            fillOpacity="0.24"
+          />
+        </svg>
+      );
+    case "brain":
+      return (
+        <svg {...shared}>
+          <path
+            d="M9.5 5.5a3 3 0 0 0-3 3c-1.5.5-2.5 1.8-2.5 3.5a3.5 3.5 0 0 0 2.2 3.2A3 3 0 0 0 9.5 19h5a3 3 0 0 0 3.3-3.8A3.5 3.5 0 0 0 20 12c0-1.7-1-3-2.5-3.5a3 3 0 0 0-3-3 2.8 2.8 0 0 0-5 0Z"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M12 5v14" />
+        </svg>
+      );
+    case "circle":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="8.5"
+            fill="currentColor"
+            fillOpacity="0.1"
+          />
+          <circle
+            cx="12"
+            cy="12"
+            r="4"
+            fill="currentColor"
+            fillOpacity="0.22"
+          />
+        </svg>
+      );
+    case "shield":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3l7 3v5.5c0 4.6-3 7.8-7 9.5-4-1.7-7-4.9-7-9.5V6l7-3Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M9.2 12.2l1.9 1.9 3.8-4" />
+        </svg>
+      );
+    case "flashlight":
+      return (
+        <svg {...shared}>
+          <path
+            d="M15 4l5 5-2 2-5-5 2-2ZM13 6L5 14v5h5l8-8"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+        </svg>
+      );
+    case "calendar":
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="5"
+            width="16"
+            height="15"
+            rx="2.5"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M8 3v4M16 3v4M4 10h16" />
+        </svg>
+      );
+    case "home":
+      return (
+        <svg {...shared}>
+          <path
+            d="M4 11l8-7 8 7v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5V11Z"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+          <path d="M9.5 21v-6h5v6" />
+        </svg>
+      );
+    case "laptop":
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="5"
+            width="15"
+            height="11"
+            rx="2"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M2.5 19h19" />
+        </svg>
+      );
+    case "trophy":
+      return (
+        <svg {...shared}>
+          <path
+            d="M7 4h10v5a5 5 0 0 1-10 0V4Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M7 6H4.5a2 2 0 0 0 0 4H7M17 6h2.5a2 2 0 0 1 0 4H17M12 14v5M8.5 19h7" />
+        </svg>
+      );
+    case "gear":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="3.2"
+            fill="currentColor"
+            fillOpacity="0.2"
+          />
+          <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18" />
+        </svg>
+      );
+    case "diamond":
+      return (
+        <svg {...shared}>
+          <path
+            d="M6.5 4.5h11L21 9.5 12 20 3 9.5l3.5-5Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M3 9.5h18M9 4.5l3 15.5 3-15.5" />
+        </svg>
+      );
+    case "mic":
+      return (
+        <svg {...shared}>
+          <rect
+            x="9"
+            y="3.5"
+            width="6"
+            height="10"
+            rx="3"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M9 21h6" />
+        </svg>
+      );
+    case "telescope":
+      return (
+        <svg {...shared}>
+          <path
+            d="M4 11l14-5 2 5-14 5-2-5Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M11 13.5L8 20M13 13l3 7" />
+        </svg>
+      );
+    case "ribbon":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="10"
+            r="4"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M9.5 13.5L7 20l5-2.2L17 20l-2.5-6.5" />
+        </svg>
+      );
+    case "speech":
+      return (
+        <svg {...shared}>
+          <path
+            d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16H10l-4.5 3.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7Z"
+            fill="currentColor"
+            fillOpacity="0.14"
+          />
+          <path d="M8.5 9.5h7M8.5 12.5h4.5" />
+        </svg>
+      );
+    case "users":
+      return (
+        <svg {...shared}>
+          <circle
+            cx="9.5"
+            cy="8.5"
+            r="3"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M4 19a5.5 5.5 0 0 1 11 0M16 7a2.5 2.5 0 1 1 0 5M17 14.5a4.2 4.2 0 0 1 3 4.5" />
+        </svg>
+      );
+    case "pillar":
+      return (
+        <svg {...shared}>
+          <path d="M5 5h14M6 8h12M5 19h14" />
+          <path
+            d="M7.5 8v11M12 8v11M16.5 8v11"
+            fill="currentColor"
+            fillOpacity="0.15"
+          />
+        </svg>
+      );
+    case "books":
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="4"
+            width="4.5"
+            height="16"
+            rx="1"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <rect
+            x="9.5"
+            y="6"
+            width="4.5"
+            height="14"
+            rx="1"
+            fill="currentColor"
+            fillOpacity="0.1"
+          />
+          <path d="M15.5 5.5l4.2 14.5" />
+        </svg>
+      );
+    case "quill":
+      return (
+        <svg {...shared}>
+          <path
+            d="M19.5 4.5C13 4.5 7.5 9.5 6 16.5l1.5 1.5c7-1.5 12-7 12-13.5Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M5 19l8-8" />
+        </svg>
+      );
+    case "crystal":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 3l6.5 6.5L12 21 5.5 9.5 12 3Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+          <path d="M5.5 9.5h13M12 3v18" />
+        </svg>
+      );
+    case "refresh":
+      return (
+        <svg {...shared}>
+          <path d="M19 8.5A7.5 7.5 0 0 0 6.4 6.4L4.5 8.5M4.5 4.5v4h4" />
+          <path d="M5 15.5a7.5 7.5 0 0 0 12.6 2.1l1.9-2.1M19.5 19.5v-4h-4" />
+        </svg>
+      );
+    case "lotus":
+      return (
+        <svg {...shared}>
+          <path
+            d="M12 5.5c2.2 2.4 3.2 5.2 3.2 8.2 0 2.2-1.4 3.8-3.2 3.8s-3.2-1.6-3.2-3.8c0-3 1-5.8 3.2-8.2Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M8.8 14.2C6.4 13.4 4.8 11.4 4.5 9c2.5.4 4.6 1.8 5.5 3.6M15.2 14.2c2.4-.8 4-2.8 4.3-5.2-2.5.4-4.6 1.8-5.5 3.6M6 18.5h12" />
+        </svg>
+      );
+    case "stars":
+      return (
+        <svg {...shared}>
+          <path
+            d="M11 4l1.5 4.2L16.7 9.7l-4.2 1.5L11 15.4l-1.5-4.2-4.2-1.5 4.2-1.5L11 4Z"
+            fill="currentColor"
+            fillOpacity="0.18"
+          />
+          <path d="M17.5 14l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3Z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...shared}>
+          <circle
+            cx="12"
+            cy="12"
+            r="5"
+            fill="currentColor"
+            fillOpacity="0.16"
+          />
+        </svg>
+      );
+  }
+};
 
 const SUGGESTED_JOURNAL_TAGS = [
   "gratitude",
@@ -99,167 +831,391 @@ const SUGGESTED_JOURNAL_TAGS = [
   "therapy",
 ];
 
-const MOOD_AURAS = [
+const MOOD_AURAS: Array<{
+  id: string;
+  label: string;
+  glyph: SanctuaryGlyphName;
+  tag: string;
+  color: string;
+}> = [
   {
     id: "peaceful",
     label: "Peaceful",
-    emoji: "🌿",
+    glyph: "leaf",
     tag: "mood:peaceful",
     color: "#10b981",
   },
-
   {
     id: "grateful",
     label: "Grateful",
-    emoji: "✨",
+    glyph: "sparkle",
     tag: "mood:grateful",
-    color: "#f59e0b",
+    color: "#d97706",
   },
-
   {
     id: "reflective",
     label: "Reflective",
-    emoji: "🌙",
+    glyph: "crescent",
     tag: "mood:reflective",
-    color: "#8b5cf6",
+    color: "#7c3aed",
   },
-
   {
     id: "radiant",
     label: "Radiant",
-    emoji: "🌸",
+    glyph: "blossom",
     tag: "mood:radiant",
-    color: "#ec4899",
+    color: "#db2777",
   },
-
   {
     id: "tender",
     label: "Tender",
-    emoji: "🫧",
+    glyph: "droplet",
     tag: "mood:tender",
-    color: "#3b82f6",
+    color: "#2563eb",
   },
-
   {
     id: "releasing",
     label: "Releasing",
-    emoji: "🌊",
+    glyph: "wave",
     tag: "mood:releasing",
-    color: "#06b6d4",
+    color: "#0891b2",
   },
-
   {
     id: "inspired",
     label: "Inspired",
-    emoji: "🔥",
+    glyph: "flame",
     tag: "mood:inspired",
-    color: "#f97316",
+    color: "#ea580c",
   },
-
   {
     id: "grounded",
     label: "Grounded",
-    emoji: "🪵",
+    glyph: "pine",
     tag: "mood:grounded",
     color: "#a55f78",
   },
 ];
 
-
-const WEATHER_STAMPS = [
-  { id: "sunny", label: "Sunny", emoji: "☀️", tag: "weather:sunny" },
-  { id: "cloudy", label: "Soft Clouds", emoji: "⛅", tag: "weather:cloudy" },
-  { id: "rainy", label: "Rainy", emoji: "🌧️", tag: "weather:rainy" },
-  { id: "breezy", label: "Breezy", emoji: "🍃", tag: "weather:breezy" },
-  { id: "cozy", label: "Cozy Night", emoji: "🕯️", tag: "weather:cozy" },
+const WEATHER_STAMPS: Array<{
+  id: string;
+  label: string;
+  glyph: SanctuaryGlyphName;
+  tag: string;
+}> = [
+  { id: "sunny", label: "Sunny", glyph: "sun", tag: "weather:sunny" },
+  {
+    id: "cloudy",
+    label: "Soft Clouds",
+    glyph: "cloudSun",
+    tag: "weather:cloudy",
+  },
+  { id: "rainy", label: "Rainy", glyph: "rain", tag: "weather:rainy" },
+  { id: "breezy", label: "Breezy", glyph: "breeze", tag: "weather:breezy" },
+  { id: "cozy", label: "Cozy Night", glyph: "candle", tag: "weather:cozy" },
 ];
 
-
-const CYCLE_SEASONS = [
+const CYCLE_SEASONS: Array<{
+  id: string;
+  label: string;
+  glyph: SanctuaryGlyphName;
+  tag: string;
+}> = [
   {
     id: "menstrual",
     label: "Inner Winter (Menses)",
-    emoji: "🩸",
+    glyph: "innerWinter",
     tag: "phase:menstrual",
   },
-
   {
     id: "follicular",
     label: "Inner Spring (Follicular)",
-    emoji: "🌱",
+    glyph: "sprout",
     tag: "phase:follicular",
   },
-
   {
     id: "ovulatory",
     label: "Inner Summer (Ovulatory)",
-    emoji: "☀️",
+    glyph: "innerSummer",
     tag: "phase:ovulatory",
   },
-
   {
-
     id: "luteal",
     label: "Inner Autumn (Luteal)",
-    emoji: "🍂",
+    glyph: "autumnLeaf",
     tag: "phase:luteal",
   },
 ];
 
-const ENERGY_LEVELS = [
-  { id: "low", label: "Restorative (Low)", emoji: "🪫", tag: "energy:low" },
-  { id: "steady", label: "Balanced", emoji: "⚖️", tag: "energy:steady" },
-  { id: "vibrant", label: "High Flow", emoji: "⚡", tag: "energy:vibrant" },
+const ENERGY_LEVELS: Array<{
+  id: string;
+  label: string;
+  glyph: SanctuaryGlyphName;
+  tag: string;
+}> = [
+  {
+    id: "low",
+    label: "Restorative (Low)",
+    glyph: "batteryLow",
+    tag: "energy:low",
+  },
+  { id: "steady", label: "Balanced", glyph: "balance", tag: "energy:steady" },
+  { id: "vibrant", label: "High Flow", glyph: "bolt", tag: "energy:vibrant" },
 ];
-
 
 const FONT_SIZES = [
-  { label: "Very Tiny", size: "11px" },
-  { label: "Tiny", size: "13px" },
-  { label: "Small", size: "15px" },
-  { label: "Medium", size: "16px" },
-  { label: "Normal (Default)", size: "18px" },
-  { label: "Large", size: "22px" },
-  { label: "Extra Large", size: "28px" },
-  { label: "Huge", size: "36px" },
+  { label: "Very Tiny", size: "12px" },
+  { label: "Tiny", size: "14px" },
+  { label: "Small", size: "16px" },
+  { label: "Medium", size: "18px" },
+  { label: "Normal (Default)", size: "21px" },
+  { label: "Large", size: "24px" },
+  { label: "Extra Large", size: "30px" },
+  { label: "Huge", size: "38px" },
 ];
 
+const JOURNAL_BASE_GOOGLE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Amatic+SC:wght@400;700&family=Caveat:wght@400;500;600;700&family=Comfortaa:wght@300;400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Lexend:wght@300;400;500;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lobster&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Montserrat:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Nunito:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Oswald:wght@300;400;500;600;700&family=Pacifico&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Roboto:ital,wght@0,300;0,400;0,500;0,700;1,400&family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&family=Roboto+Serif:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap";
 
 const FONT_FAMILIES = [
+  
+  {
+    id: "cursive",
+    label: "Poetic Script (Caveat)",
+    css: "'Caveat', 'Segoe Script', 'Apple Chancery', cursive",
+    sizeOffset: 3,
+    baselineRatio: 0.74,
+  },
+  {
+    id: "fantasy",
+    label: "Fantasy (Lobster)",
+    css: "'Lobster', 'Comic Sans MS', cursive",
+    sizeOffset: 2,
+    baselineRatio: 0.75,
+  },
   {
     id: "serif",
-    label: "Literary Serif",
-    css: "'Georgia', 'Cambria', 'Times New Roman', serif",
+    label: "Literary Serif (Lora)",
+    css: "'Lora', 'Georgia', 'Cambria', serif",
+    sizeOffset: 0,
+    baselineRatio: 0.8,
   },
-
   {
     id: "sans",
-    label: "Editorial Sans",
+    label: "Editorial Sans (Inter)",
     css: "'Inter', system-ui, -apple-system, sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
   },
-
   {
     id: "classic",
     label: "Book Baskerville",
-    css: "'Baskerville', 'Palatino Linotype', 'Book Antiqua', serif",
+    css: "'Libre Baskerville', 'Baskerville', 'Georgia', serif",
+    sizeOffset: 0,
+    baselineRatio: 0.8,
   },
-
   {
     id: "humanist",
-    label: "Humanist Optima",
-    css: "'Optima', 'Candara', 'Segoe UI', sans-serif",
+    label: "Editorial Garamond",
+    css: "'Cormorant Garamond', 'Optima', 'Georgia', serif",
+    sizeOffset: 1,
+    baselineRatio: 0.77,
   },
-
   {
     id: "mono",
     label: "Typewriter Mono",
-    css: "ui-monospace, 'SFMono-Regular', 'Cascadia Mono', monospace",
+    css: "'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace",
+    sizeOffset: -1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "cursive",
+    label: "Poetic Script (Caveat)",
+    css: "'Caveat', 'Segoe Script', 'Apple Chancery', cursive",
+    sizeOffset: 3,
+    baselineRatio: 0.74,
   },
 
   {
-    id: "cursive",
-    label: "Poetic Script",
-    css: "'Snell Roundhand', 'Apple Chancery', 'Segoe Script', cursive, serif",
+    id: "amatic_sc",
+    label: "Amatic SC",
+    css: "'Amatic SC', cursive",
+    sizeOffset: 4,
+    baselineRatio: 0.76,
+  },
+  {
+    id: "arial",
+    label: "Arial",
+    css: "Arial, Helvetica, sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "caveat",
+    label: "Caveat",
+    css: "'Caveat', cursive",
+    sizeOffset: 3,
+    baselineRatio: 0.74,
+  },
+  {
+    id: "comfortaa",
+    label: "Comfortaa",
+    css: "'Comfortaa', sans-serif",
+    sizeOffset: -1,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "comic_sans",
+    label: "Comic Sans MS",
+    css: "'Comic Sans MS', 'Chalkboard SE', cursive",
+    sizeOffset: -1,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "courier_new",
+    label: "Courier New",
+    css: "'Courier New', Courier, monospace",
+    sizeOffset: -1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "eb_garamond",
+    label: "EB Garamond",
+    css: "'EB Garamond', Georgia, serif",
+    sizeOffset: 1,
+    baselineRatio: 0.78,
+  },
+  {
+    id: "georgia",
+    label: "Georgia",
+    css: "Georgia, serif",
+    sizeOffset: 0,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "impact",
+    label: "Impact",
+    css: "Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.81,
+  },
+  {
+    id: "lexend",
+    label: "Lexend",
+    css: "'Lexend', sans-serif",
+    sizeOffset: -1,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "lobster",
+    label: "Lobster",
+    css: "'Lobster', cursive",
+    sizeOffset: 1,
+    baselineRatio: 0.77,
+  },
+  {
+    id: "lora",
+    label: "Lora",
+    css: "'Lora', Georgia, serif",
+    sizeOffset: 0,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "merriweather",
+    label: "Merriweather",
+    css: "'Merriweather', Georgia, serif",
+    sizeOffset: -1,
+    baselineRatio: 0.81,
+  },
+  {
+    id: "montserrat",
+    label: "Montserrat",
+    css: "'Montserrat', sans-serif",
+    sizeOffset: -1,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "nunito",
+    label: "Nunito",
+    css: "'Nunito', sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "oswald",
+    label: "Oswald",
+    css: "'Oswald', sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "pacifico",
+    label: "Pacifico",
+    css: "'Pacifico', cursive",
+    sizeOffset: 1,
+    baselineRatio: 0.74,
+  },
+  {
+    id: "playfair_display",
+    label: "Playfair Display",
+    css: "'Playfair Display', Georgia, serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "roboto",
+    label: "Roboto",
+    css: "'Roboto', sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "roboto_mono",
+    label: "Roboto Mono",
+    css: "'Roboto Mono', ui-monospace, monospace",
+    sizeOffset: -1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "roboto_serif",
+    label: "Roboto Serif",
+    css: "'Roboto Serif', Georgia, serif",
+    sizeOffset: -1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "spectral",
+    label: "Spectral",
+    css: "'Spectral', Georgia, serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "times_new_roman",
+    label: "Times New Roman",
+    css: "'Times New Roman', Times, serif",
+    sizeOffset: 1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "trebuchet_ms",
+    label: "Trebuchet MS",
+    css: "'Trebuchet MS', Helvetica, sans-serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
+  },
+  {
+    id: "verdana",
+    label: "Verdana",
+    css: "Verdana, Geneva, sans-serif",
+    sizeOffset: -1,
+    baselineRatio: 0.8,
+  },
+  {
+    id: "custom",
+    label: "Custom Google Font...",
+    css: "'Lora', 'Georgia', serif",
+    sizeOffset: 0,
+    baselineRatio: 0.79,
   },
 ] as const;
 
@@ -275,8 +1231,357 @@ const PAPER_CANVASES = [
 ] as const;
 
 type PaperStyle = (typeof PAPER_CANVASES)[number]["id"];
+type LineSpacingOption = "1.55" | "1.8" | "2.1";
+type MarginWidthOption = "narrow" | "standard" | "wide";
 type ArchiveViewMode = "timeline" | "bento" | "gallery" | "compact";
 type SortOption = "newest" | "oldest" | "longest" | "shortest" | "alphabetical";
+
+interface JournalStylePrefs {
+  fontFamilyId: FontFamilyId;
+  customFontName: string;
+  fontSizePx: number;
+  paperStyle: PaperStyle;
+  lineSpacing: LineSpacingOption;
+  marginWidth: MarginWidthOption;
+  wordGoal: number;
+}
+
+const DEFAULT_STYLE_PREFS: JournalStylePrefs = {
+  fontFamilyId: "serif",
+  customFontName: "",
+  fontSizePx: 20,
+  paperStyle: "ruled",
+  lineSpacing: "1.8",
+  marginWidth: "standard",
+  wordGoal: 200,
+};
+
+const INTERNAL_TAG_PREFIXES = [
+  "mood:",
+  "weather:",
+  "phase:",
+  "energy:",
+  "font:",
+  "cfont:",
+  "fsize:",
+  "paper:",
+  "spacing:",
+  "margin:",
+  "goal:",
+];
+
+const STYLE_TAG_PREFIXES = [
+  "font:",
+  "cfont:",
+  "fsize:",
+  "paper:",
+  "spacing:",
+  "margin:",
+  "goal:",
+];
+
+function isInternalTag(tag: string): boolean {
+  return INTERNAL_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix));
+}
+
+function sanitizeCustomFontName(raw: string): string {
+  return raw
+    .replace(/[^a-zA-Z0-9\s-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 48);
+}
+
+function slugifyJournalTitle(raw?: string | null): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
+function ensureGoogleFontsLoaded(
+  fontFamilyId?: FontFamilyId | string,
+  customFontName?: string,
+) {
+  if (typeof document === "undefined") return;
+
+  const lazyGoogleFontQueries: Record<string, string> = {
+    amatic_sc: "Amatic+SC:wght@400;700",
+    comfortaa: "Comfortaa:wght@400;600;700",
+    eb_garamond: "EB+Garamond:ital,wght@0,400;0,600;0,700;1,400",
+    lexend: "Lexend:wght@400;600;700",
+    lobster: "Lobster",
+    merriweather: "Merriweather:ital,wght@0,400;0,700;1,400",
+    montserrat: "Montserrat:ital,wght@0,400;0,600;0,700;1,400",
+    nunito: "Nunito:ital,wght@0,400;0,600;0,700;1,400",
+    oswald: "Oswald:wght@400;600;700",
+    pacifico: "Pacifico",
+    playfair_display: "Playfair+Display:ital,wght@0,400;0,600;0,700;1,400",
+    roboto: "Roboto:ital,wght@0,400;0,700;1,400",
+    roboto_mono: "Roboto+Mono:ital,wght@0,400;0,600;0,700;1,400",
+    roboto_serif: "Roboto+Serif:ital,wght@0,400;0,600;0,700;1,400",
+    spectral: "Spectral:ital,wght@0,400;0,600;0,700;1,400",
+  };
+
+  if (!document.getElementById("moonday-gfonts-preconnect")) {
+    const pre1 = document.createElement("link");
+    pre1.id = "moonday-gfonts-preconnect";
+    pre1.rel = "preconnect";
+    pre1.href = "https://fonts.googleapis.com";
+    document.head.appendChild(pre1);
+
+    const pre2 = document.createElement("link");
+    pre2.rel = "preconnect";
+    pre2.href = "https://fonts.gstatic.com";
+    pre2.crossOrigin = "anonymous";
+    document.head.appendChild(pre2);
+  }
+
+  const existingBase = document.getElementById(
+    "moonday-journal-base-fonts",
+  ) as HTMLLinkElement | null;
+  if (!existingBase) {
+    const link = document.createElement("link");
+    link.id = "moonday-journal-base-fonts";
+    link.rel = "stylesheet";
+    link.href = JOURNAL_BASE_GOOGLE_FONTS_URL;
+    document.head.appendChild(link);
+  } else if (existingBase.href !== JOURNAL_BASE_GOOGLE_FONTS_URL) {
+    existingBase.href = JOURNAL_BASE_GOOGLE_FONTS_URL;
+  }
+
+  if (fontFamilyId && lazyGoogleFontQueries[fontFamilyId]) {
+    const linkId = `moonday-preset-font-${fontFamilyId}`;
+    if (!document.getElementById(linkId)) {
+      const link = document.createElement("link");
+      link.id = linkId;
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?family=${lazyGoogleFontQueries[fontFamilyId]}&display=swap`;
+      document.head.appendChild(link);
+    }
+  }
+
+
+  const rawCustomName =
+    customFontName !== undefined
+      ? customFontName
+      : fontFamilyId && !FONT_FAMILIES.some((f) => f.id === fontFamilyId)
+        ? fontFamilyId
+        : "";
+
+  const cleanName = sanitizeCustomFontName(rawCustomName);
+  if (cleanName) {
+    const slug = cleanName.toLowerCase().replace(/\s+/g, "-");
+    const linkId = `moonday-custom-font-${slug}`;
+    if (!document.getElementById(linkId)) {
+      const link = document.createElement("link");
+      link.id = linkId;
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(
+        cleanName,
+      )}&display=swap`;
+      document.head.appendChild(link);
+    }
+  }
+}
+
+function resolveFontCss(
+  fontFamilyId: FontFamilyId,
+  customFontName?: string,
+): string {
+  if (fontFamilyId === "custom") {
+    const clean = sanitizeCustomFontName(customFontName || "");
+    if (clean) {
+      return `'${clean}', 'Lora', 'Georgia', serif`;
+    }
+    return FONT_FAMILIES[0].css;
+  }
+  return (
+    FONT_FAMILIES.find((f) => f.id === fontFamilyId)?.css ||
+    FONT_FAMILIES[0].css
+  );
+}
+
+function resolveFontSizePx(fontFamilyId: FontFamilyId, basePx: number): number {
+  const offset =
+    FONT_FAMILIES.find((f) => f.id === fontFamilyId)?.sizeOffset ?? 0;
+  return basePx + offset;
+}
+
+function resolveFontBaselineRatio(fontFamilyId: FontFamilyId): number {
+  return FONT_FAMILIES.find((f) => f.id === fontFamilyId)?.baselineRatio ?? 0.8;
+}
+
+function extractStyleFromTags(
+  tags: unknown,
+  fallback: JournalStylePrefs = DEFAULT_STYLE_PREFS,
+): JournalStylePrefs {
+  const list = Array.isArray(tags)
+    ? tags.filter((t): t is string => typeof t === "string")
+    : [];
+
+  const getVal = (prefix: string) => {
+    const hit = list.find((t) => t.startsWith(prefix));
+    return hit ? hit.slice(prefix.length) : undefined;
+  };
+
+  const rawFont = getVal("font:");
+  const validFontIds = FONT_FAMILIES.map((f) => f.id) as readonly string[];
+  const fontFamilyId: FontFamilyId =
+    rawFont && validFontIds.includes(rawFont)
+      ? (rawFont as FontFamilyId)
+      : fallback.fontFamilyId;
+
+  const rawCustomFont = getVal("cfont:");
+  const customFontName =
+    rawCustomFont !== undefined
+      ? sanitizeCustomFontName(rawCustomFont)
+      : fallback.customFontName;
+
+  const rawFontSize = Number(getVal("fsize:"));
+  const fontSizePx =
+    Number.isFinite(rawFontSize) && rawFontSize >= 12 && rawFontSize <= 38
+      ? rawFontSize
+      : fallback.fontSizePx;
+
+  const rawPaper = getVal("paper:");
+  const validPapers = PAPER_CANVASES.map((p) => p.id) as readonly string[];
+  const paperStyle: PaperStyle =
+    rawPaper && validPapers.includes(rawPaper)
+      ? (rawPaper as PaperStyle)
+      : fallback.paperStyle;
+
+  const rawSpacing = getVal("spacing:");
+  const lineSpacing: LineSpacingOption =
+    rawSpacing === "1.55" || rawSpacing === "1.8" || rawSpacing === "2.1"
+      ? rawSpacing
+      : fallback.lineSpacing;
+
+  const rawMargin = getVal("margin:");
+  const marginWidth: MarginWidthOption =
+    rawMargin === "narrow" || rawMargin === "standard" || rawMargin === "wide"
+      ? rawMargin
+      : fallback.marginWidth;
+
+  const rawGoal = Number(getVal("goal:"));
+  const wordGoal =
+    Number.isFinite(rawGoal) && rawGoal >= 50 && rawGoal <= 2000
+      ? rawGoal
+      : fallback.wordGoal;
+
+  return {
+    fontFamilyId,
+    customFontName,
+    fontSizePx,
+    paperStyle,
+    lineSpacing,
+    marginWidth,
+    wordGoal,
+  };
+}
+
+function mergeStyleIntoTags(
+  tags: string[],
+  prefs: JournalStylePrefs,
+): string[] {
+  const cleaned = tags.filter(
+    (t) => !STYLE_TAG_PREFIXES.some((prefix) => t.startsWith(prefix)),
+  );
+  const metaTags = [
+    `font:${prefs.fontFamilyId}`,
+    `fsize:${prefs.fontSizePx}`,
+    `paper:${prefs.paperStyle}`,
+    `spacing:${prefs.lineSpacing}`,
+    `margin:${prefs.marginWidth}`,
+    `goal:${prefs.wordGoal}`,
+  ];
+  const cleanCustom = sanitizeCustomFontName(prefs.customFontName);
+  if (prefs.fontFamilyId === "custom" && cleanCustom) {
+    metaTags.push(`cfont:${cleanCustom}`);
+  }
+  return [...cleaned, ...metaTags];
+}
+
+const StudioDropdown = ({
+  title,
+  subtitle,
+  badge,
+  icon: Icon,
+  isOpen,
+  onToggle,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) => (
+  <div
+    className={`rounded-2xl overflow-hidden transition-all duration-200 border ${
+      isOpen
+        ? "bg-[#fcf9fa] border-[#d990a8]/70 shadow-2xs"
+        : "bg-[#fcf9fa] border-line hover:border-[#d990a8]/60"
+    }`}
+  >
+    <button
+      type="button"
+      onClick={onToggle}
+      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-white/60 cursor-pointer"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
+            isOpen || badge
+              ? "bg-[#fff0f3] border-[#f4c2c2] text-[#a55f78]"
+              : "bg-white border-line text-muted"
+          }`}
+        >
+          <Icon className="w-3.5 h-3.5" />
+        </div>
+        <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[12px] font-extrabold text-ink tracking-tight">
+            {title}
+          </span>
+          {badge ? (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] truncate max-w-[340px]">
+              {badge}
+            </span>
+          ) : (
+            subtitle && (
+              <span className="text-[11px] text-muted truncate hidden sm:inline">
+                {subtitle}
+              </span>
+            )
+          )}
+        </div>
+      </div>
+
+      <div
+        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+          isOpen
+            ? "bg-[#fff0f3] text-[#a55f78]"
+            : "bg-white border border-line text-muted"
+        }`}
+      >
+        {isOpen ? (
+          <ChevronUp className="w-3.5 h-3.5" />
+        ) : (
+          <ChevronDown className="w-3.5 h-3.5" />
+        )}
+      </div>
+    </button>
+
+    {isOpen && (
+      <div className="px-3.5 pb-3.5 pt-2.5 border-t border-line/70 animate-in fade-in duration-150">
+        {children}
+      </div>
+    )}
+  </div>
+);
 
 export interface JournalTemplate {
   id: string;
@@ -287,6 +1592,7 @@ export interface JournalTemplate {
     | "CBT & Clarity"
     | "Goals & Vision"
     | "Letters & Creative";
+  glyph: SanctuaryGlyphName;
   label: string;
   title: string;
   subtitle: string;
@@ -295,558 +1601,558 @@ export interface JournalTemplate {
 }
 
 const JOURNAL_TEMPLATES: JournalTemplate[] = [
-
-  // ================= 1. GRATITUDE & DAILY ANCHORS (9) =================
-
+ 
   {
     id: "gratitude-trio",
     category: "Gratitude & Daily",
-    label: "✨ Gratitude Trio",
+    glyph: "sparkle",
+    label: "Gratitude Trio",
     title: "Three Quiet Gratitudes",
     subtitle: "Anchor your nervous system in small daily comforts",
     tag: "gratitude",
-    html: `<h3>✨ Three Things Anchoring Me Today</h3><ul><li><strong>One small physical comfort:</strong> </li><li><strong>Someone or something I deeply appreciate:</strong> </li><li><strong>A quiet moment of grace I noticed:</strong> </li></ul><p><br></p><blockquote><em>"Gratitude turns what we have into enough."</em></blockquote><p></p>`,
+    html: `<h3>Three Things Anchoring Me Today</h3><ul><li><strong>One small physical comfort:</strong> </li><li><strong>Someone or something I deeply appreciate:</strong> </li><li><strong>A quiet moment of grace I noticed:</strong> </li></ul><p><br></p><blockquote><em>"Gratitude turns what we have into enough."</em></blockquote><p></p>`,
   },
-
   {
     id: "evening-unwind",
     category: "Gratitude & Daily",
-    label: "🌙 Evening Unwind",
+    glyph: "crescent",
+    label: "Evening Unwind",
     title: "Evening Decompression & Release",
     subtitle: "Close open mental tabs before sleep",
     tag: "reflection",
-    html: `<h3>🌙 Closing the Day Gently</h3><p><strong>1. What occupied most of my mental energy today?</strong></p><p><br></p><p><strong>2. What permission do I give myself to set down before sleep?</strong></p><p><br></p><p><strong>3. One kind intention for tomorrow morning:</strong></p><p></p>`,
+    html: `<h3>Closing the Day Gently</h3><p><strong>1. What occupied most of my mental energy today?</strong></p><p><br></p><p><strong>2. What permission do I give myself to set down before sleep?</strong></p><p><br></p><p><strong>3. One kind intention for tomorrow morning:</strong></p><p></p>`,
   },
-
   {
     id: "five-senses",
     category: "Gratitude & Daily",
-    label: "🌿 5-Senses Grounding",
+    glyph: "leaf",
+    label: "5-Senses Grounding",
     title: "Sensory Presence Check-In",
     subtitle: "Return to the present moment through your five senses",
     tag: "self-care",
-    html: `<h3>🌿 Sensory Sanctuary Check-In</h3><ul><li><strong>Sight — Something beautiful in front of me:</strong> </li><li><strong>Sound — The quietest sound I can hear right now:</strong> </li><li><strong>Touch — A texture bringing me comfort:</strong> </li><li><strong>Scent / Taste — Something warm or nourishing today:</strong> </li><li><strong>Inner Breath — How my chest and shoulders feel after three slow breaths:</strong> </li></ul><p></p>`,
+    html: `<h3>Sensory Sanctuary Check-In</h3><ul><li><strong>Sight — Something beautiful in front of me:</strong> </li><li><strong>Sound — The quietest sound I can hear right now:</strong> </li><li><strong>Touch — A texture bringing me comfort:</strong> </li><li><strong>Scent / Taste — Something warm or nourishing today:</strong> </li><li><strong>Inner Breath — How my chest and shoulders feel after three slow breaths:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "morning-pages",
     category: "Gratitude & Daily",
-    label: "☀️ Morning Intention",
+    glyph: "sun",
+    label: "Morning Intention",
     title: "Morning Clarity & Pace Setting",
     subtitle: "Design your emotional tone before the world rushes in",
     tag: "reflection",
-    html: `<h3>☀️ Morning Sanctuary Alignment</h3><p><strong>How I woke up feeling in my body:</strong> </p><p><strong>The single most meaningful priority for today:</strong> </p><p><strong>How I want to treat myself when things feel busy:</strong> </p><p><strong>Today's guiding word:</strong> </p>`,
+    html: `<h3>Morning Sanctuary Alignment</h3><p><strong>How I woke up feeling in my body:</strong> </p><p><strong>The single most meaningful priority for today:</strong> </p><p><strong>How I want to treat myself when things feel busy:</strong> </p><p><strong>Today's guiding word:</strong> </p>`,
   },
-
   {
     id: "micro-joys",
     category: "Gratitude & Daily",
-    label: "☕ Micro-Joys Log",
+    glyph: "mug",
+    label: "Micro-Joys Log",
     title: "Tiny Delights & Ordinary Magic",
     subtitle: "Collect fleeting moments that made you smile",
     tag: "gratitude",
-    html: `<h3>☕ Catalog of Tiny Delights</h3><p><em>List the smallest, most ordinary moments that felt good today (a warm cup, sunlight, a song, a laugh):</em></p><ul><li></li><li></li><li></li></ul><p><strong>Why these small moments matter to me right now:</strong> </p>`,
+    html: `<h3>Catalog of Tiny Delights</h3><p><em>List the smallest, most ordinary moments that felt good today (a warm cup, sunlight, a song, a laugh):</em></p><ul><li></li><li></li><li></li></ul><p><strong>Why these small moments matter to me right now:</strong> </p>`,
   },
-
   {
     id: "one-line-capsule",
     category: "Gratitude & Daily",
-    label: "⏳ Memory Capsule",
+    glyph: "hourglass",
+    label: "Memory Capsule",
     title: "Snapshot for Future Me",
     subtitle: "Preserve today's atmosphere in vivid detail",
     tag: "milestone",
-    html: `<h3>⏳ Time Capsule Snapshot</h3><ul><li><strong>What I am currently reading, watching, or listening to:</strong> </li><li><strong>A phrase or thought I keep returning to:</strong> </li><li><strong>What I want future-me to remember about this exact week:</strong> </li></ul><p></p>`,
+    html: `<h3>Time Capsule Snapshot</h3><ul><li><strong>What I am currently reading, watching, or listening to:</strong> </li><li><strong>A phrase or thought I keep returning to:</strong> </li><li><strong>What I want future-me to remember about this exact week:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "silver-linings",
     category: "Gratitude & Daily",
-    label: "🌤️ Silver Linings",
+    glyph: "cloudSun",
+    label: "Silver Linings",
     title: "Finding Light in a Heavy Day",
     subtitle: "Acknowledge difficulty while spotting hidden resilience",
     tag: "healing",
-    html: `<h3>🌤️ Holding Both Truths</h3><p><strong>What felt genuinely hard or draining today:</strong></p><p><br></p><p><strong>One unexpected silver lining or lesson hidden inside it:</strong></p><p><br></p><p><strong>How I showed up for myself despite the friction:</strong></p><p></p>`,
+    html: `<h3>Holding Both Truths</h3><p><strong>What felt genuinely hard or draining today:</strong></p><p><br></p><p><strong>One unexpected silver lining or lesson hidden inside it:</strong></p><p><br></p><p><strong>How I showed up for myself despite the friction:</strong></p><p></p>`,
   },
-
   {
     id: "body-thank-you",
     category: "Gratitude & Daily",
-    label: "🫀 Body Gratitude",
+    glyph: "heart",
+    label: "Body Gratitude",
     title: "Appreciation for My Physical Vessel",
     subtitle: "Shift from appearance judgment to functional gratitude",
     tag: "self-care",
-    html: `<h3>🫀 Thank You to My Body</h3><ul><li><strong>Three ways my body carried me through today:</strong> </li><li><strong>A signal my body gave me that I listened to:</strong> </li><li><strong>One gentle nourishment or rest I am offering my body tonight:</strong> </li></ul><p></p>`,
+    html: `<h3>Thank You to My Body</h3><ul><li><strong>Three ways my body carried me through today:</strong> </li><li><strong>A signal my body gave me that I listened to:</strong> </li><li><strong>One gentle nourishment or rest I am offering my body tonight:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "sunday-reset",
     category: "Gratitude & Daily",
-    label: "🕯️ Sunday Reset",
+    glyph: "candle",
+    label: "Sunday Reset",
     title: "Weekly Sanctuary Reset & Reflection",
     subtitle: "Clear the slate and enter the new week grounded",
     tag: "reflection",
-    html: `<h3>🕯️ Sunday Sanctuary Reset</h3><ul><li><strong>Biggest win or proudest moment from the past 7 days:</strong> </li><li><strong>Something I am leaving behind in last week:</strong> </li><li><strong>Top 3 gentle intentions for the week ahead:</strong> </li><li><strong>How I will protect my rest this week:</strong> </li></ul><p></p>`,
+    html: `<h3>Sunday Sanctuary Reset</h3><ul><li><strong>Biggest win or proudest moment from the past 7 days:</strong> </li><li><strong>Something I am leaving behind in last week:</strong> </li><li><strong>Top 3 gentle intentions for the week ahead:</strong> </li><li><strong>How I will protect my rest this week:</strong> </li></ul><p></p>`,
   },
 
-  // ================= 2. CYCLE & SOMATIC SEASONS (9) =================
-
+ 
   {
     id: "cycle-checkin",
     category: "Cycle & Somatic",
-    label: "🌸 Cycle Check-In",
+    glyph: "blossom",
+    label: "Cycle Check-In",
     title: "Body & Inner Season Check-In",
     subtitle: "Align your daily expectations with your hormonal phase",
     tag: "self-care",
-    html: `<h3>🌸 Listening to My Inner Season</h3><ul><li><strong>Current Cycle Day & Phase:</strong> </li><li><strong>Physical energy, cravings & body signals:</strong> </li><li><strong>Emotional weather & social battery:</strong> </li><li><strong>How I can honor my natural pace today:</strong> </li></ul><p></p>`,
+    html: `<h3>Listening to My Inner Season</h3><ul><li><strong>Current Cycle Day &amp; Phase:</strong> </li><li><strong>Physical energy, cravings &amp; body signals:</strong> </li><li><strong>Emotional weather &amp; social battery:</strong> </li><li><strong>How I can honor my natural pace today:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "inner-winter",
     category: "Cycle & Somatic",
-    label: "🩸 Inner Winter (Menses)",
+    glyph: "innerWinter",
+    label: "Inner Winter (Menses)",
     title: "Menstrual Phase Rest & Release",
     subtitle: "Deep permission to slow down as hormones reset",
     tag: "self-care",
-    html: `<h3>🩸 Inner Winter Sanctuary (Menstrual Phase)</h3><p><strong>What my body is asking me to release this cycle:</strong></p><p><br></p><p><strong>Where I can cancel non-essential obligations and rest:</strong></p><p><br></p><p><strong>Intuitive insights surfacing while my energy is turned inward:</strong></p><p></p>`,
+    html: `<h3>Inner Winter Sanctuary (Menstrual Phase)</h3><p><strong>What my body is asking me to release this cycle:</strong></p><p><br></p><p><strong>Where I can cancel non-essential obligations and rest:</strong></p><p><br></p><p><strong>Intuitive insights surfacing while my energy is turned inward:</strong></p><p></p>`,
   },
-
   {
     id: "inner-spring",
     category: "Cycle & Somatic",
-    label: "🌱 Inner Spring (Follicular)",
+    glyph: "sprout",
+    label: "Inner Spring (Follicular)",
     title: "Follicular Phase Renewal & Curiosity",
     subtitle: "Channel rising estrogen into fresh ideas and play",
     tag: "reflection",
-    html: `<h3>🌱 Inner Spring Awakening (Follicular Phase)</h3><ul><li><strong>New ideas, curiosities, or projects sparking my interest:</strong> </li><li><strong>How my physical stamina and mental clarity feel today:</strong> </li><li><strong>One playful or creative seed I want to plant this week:</strong> </li></ul><p></p>`,
+    html: `<h3>Inner Spring Awakening (Follicular Phase)</h3><ul><li><strong>New ideas, curiosities, or projects sparking my interest:</strong> </li><li><strong>How my physical stamina and mental clarity feel today:</strong> </li><li><strong>One playful or creative seed I want to plant this week:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "inner-summer",
     category: "Cycle & Somatic",
-    label: "☀️ Inner Summer (Ovulatory)",
+    glyph: "innerSummer",
+    label: "Inner Summer (Ovulatory)",
     title: "Ovulatory Peak Radiance & Expression",
     subtitle: "Capture high-confidence communication and magnetism",
     tag: "milestone",
-    html: `<h3>☀️ Inner Summer Radiance (Ovulatory Window)</h3><ul><li><strong>Where I feel most confident, expressive, and magnetic today:</strong> </li><li><strong>Important conversations or creative work to lean into right now:</strong> </li><li><strong>How I am nourishing my high energy with hydration and joy:</strong> </li></ul><p></p>`,
+    html: `<h3>Inner Summer Radiance (Ovulatory Window)</h3><ul><li><strong>Where I feel most confident, expressive, and magnetic today:</strong> </li><li><strong>Important conversations or creative work to lean into right now:</strong> </li><li><strong>How I am nourishing my high energy with hydration and joy:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "inner-autumn",
     category: "Cycle & Somatic",
-    label: "🍂 Inner Autumn (Luteal)",
+    glyph: "autumnLeaf",
+    label: "Inner Autumn (Luteal)",
     title: "Luteal Phase Nesting & Boundaries",
     subtitle: "Honor progesterone's call for completion and cozy boundaries",
     tag: "boundaries",
-    html: `<h3>🍂 Inner Autumn Grounding (Luteal Phase)</h3><ul><li><strong>Loose ends I want to wrap up before my next bleed:</strong> </li><li><strong>Boundaries I need to firm up to protect my peace:</strong> </li><li><strong>Comfort foods, slow movement, and cozy rituals I am craving:</strong> </li></ul><p></p>`,
+    html: `<h3>Inner Autumn Grounding (Luteal Phase)</h3><ul><li><strong>Loose ends I want to wrap up before my next bleed:</strong> </li><li><strong>Boundaries I need to firm up to protect my peace:</strong> </li><li><strong>Comfort foods, slow movement, and cozy rituals I am craving:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "pms-compassion",
     category: "Cycle & Somatic",
-    label: "🫧 Late-Luteal Tenderness",
+    glyph: "droplet",
+    label: "Late-Luteal Tenderness",
     title: "Compassionate Pre-Moonday Check-In",
     subtitle: "Validate heightened sensitivity without self-criticism",
     tag: "healing",
-    html: `<h3>🫧 Holding My Late-Luteal Sensitivity</h3><p><em>Reminder: My metabolic demand is higher and neurotransmitters are shifting.</em></p><ul><li><strong>What feels extra tender or overwhelming today:</strong> </li><li><strong>The truth behind my irritation (what boundary feels crossed?):</strong> </li><li><strong>Three soothing comforts I can give myself tonight:</strong> </li></ul><p></p>`,
+    html: `<h3>Holding My Late-Luteal Sensitivity</h3><p><em>Reminder: My metabolic demand is higher and neurotransmitters are shifting.</em></p><ul><li><strong>What feels extra tender or overwhelming today:</strong> </li><li><strong>The truth behind my irritation (what boundary feels crossed?):</strong> </li><li><strong>Three soothing comforts I can give myself tonight:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "somatic-scan",
     category: "Cycle & Somatic",
-    label: "🧘‍♀️ Somatic Body Scan",
+    glyph: "lotus",
+    label: "Somatic Body Scan",
     title: "Head-to-Toe Somatic Tension Map",
     subtitle: "Locate where emotions are stored physically in your body",
     tag: "self-care",
-    html: `<h3>🧘‍♀️ Somatic Interoception Scan</h3><ul><li><strong>Jaw, Forehead & Eyes:</strong> </li><li><strong>Throat, Chest & Heartbeat:</strong> </li><li><strong>Stomach, Gut & Pelvis:</strong> </li><li><strong>If the tightest area of my body could speak, what would it say?</strong> </li></ul><p></p>`,
+    html: `<h3>Somatic Interoception Scan</h3><ul><li><strong>Jaw, Forehead &amp; Eyes:</strong> </li><li><strong>Throat, Chest &amp; Heartbeat:</strong> </li><li><strong>Stomach, Gut &amp; Pelvis:</strong> </li><li><strong>If the tightest area of my body could speak, what would it say?</strong> </li></ul><p></p>`,
   },
-
   {
     id: "dream-log",
     category: "Cycle & Somatic",
-    label: "🌌 Dreamscape Log",
+    glyph: "stars",
+    label: "Dreamscape Log",
     title: "Subconscious Dream & Sleep Journal",
     subtitle: "Record vivid luteal or REM dreams before they fade",
     tag: "dream",
-    html: `<h3>🌌 Subconscious Dreamscape Record</h3><p><strong>Fragments, symbols, or people I remember from my dream:</strong></p><p><br></p><p><strong>The dominant emotion I felt inside the dream vs. waking up:</strong></p><p><br></p><p><strong>What waking-life question this dream might be mirroring:</strong></p><p></p>`,
+    html: `<h3>Subconscious Dreamscape Record</h3><p><strong>Fragments, symbols, or people I remember from my dream:</strong></p><p><br></p><p><strong>The dominant emotion I felt inside the dream vs. waking up:</strong></p><p><br></p><p><strong>What waking-life question this dream might be mirroring:</strong></p><p></p>`,
   },
-
   {
     id: "cycle-retro",
     category: "Cycle & Somatic",
-    label: "🔄 Full Cycle Review",
+    glyph: "refresh",
+    label: "Full Cycle Review",
     title: "End-of-Cycle Retrospective",
     subtitle: "Review patterns across the entire 28-day arc",
     tag: "reflection",
-    html: `<h3>🔄 Complete Cycle Retrospective</h3><ul><li><strong>How this cycle felt overall compared to last month:</strong> </li><li><strong>Days I felt strongest vs. days I needed the most rest:</strong> </li><li><strong>One adjustment I want to make for my next cycle:</strong> </li></ul><p></p>`,
+    html: `<h3>Complete Cycle Retrospective</h3><ul><li><strong>How this cycle felt overall compared to last month:</strong> </li><li><strong>Days I felt strongest vs. days I needed the most rest:</strong> </li><li><strong>One adjustment I want to make for my next cycle:</strong> </li></ul><p></p>`,
   },
 
-  // ================= 3. EMOTIONAL RELEASE & SHADOW WORK (9) =================
-  
+
   {
     id: "emotional-release",
     category: "Emotional & Shadow",
-    label: "🌊 Emotional Release",
+    glyph: "wave",
+    label: "Emotional Release",
     title: "Unfiltered Emotional Release",
     subtitle: "Pour heavy thoughts onto paper without judgment",
     tag: "vent",
-    html: `<h3>🌊 Safe Space — Unfiltered Stream of Consciousness</h3><p><em>No judgment, no grammar rules, no editing. Write whatever feels heavy right now...</em></p><p><br></p><hr><p><strong>What would bring me 5% more comfort in this exact moment?</strong></p><p></p>`,
+    html: `<h3>Safe Space — Unfiltered Stream of Consciousness</h3><p><em>No judgment, no grammar rules, no editing. Write whatever feels heavy right now...</em></p><p><br></p><hr><p><strong>What would bring me 5% more comfort in this exact moment?</strong></p><p></p>`,
   },
-
   {
     id: "polite-ignoring",
     category: "Emotional & Shadow",
-    label: "🪞 Shadow Check-In",
+    glyph: "mirror",
+    label: "Shadow Check-In",
     title: "What Am I Politely Ignoring?",
     subtitle: "Surface the quiet truth underneath busyness",
     tag: "reflection",
-    html: `<h3>🪞 Honest Shadow Reflection</h3><p><strong>1. What emotion or truth have I been politely ignoring this week?</strong></p><p><br></p><p><strong>2. What am I afraid would change if I admitted it fully to myself?</strong></p><p><br></p><p><strong>3. One small, courageous step toward honesty:</strong></p><p></p>`,
+    html: `<h3>Honest Shadow Reflection</h3><p><strong>1. What emotion or truth have I been politely ignoring this week?</strong></p><p><br></p><p><strong>2. What am I afraid would change if I admitted it fully to myself?</strong></p><p><br></p><p><strong>3. One small, courageous step toward honesty:</strong></p><p></p>`,
   },
-
   {
     id: "inner-critic-reframe",
     category: "Emotional & Shadow",
-    label: "🤍 Critic vs. Ally",
+    glyph: "heart",
+    label: "Critic vs. Ally",
     title: "Inner Critic vs. Compassionate Voice",
     subtitle: "Separate harsh self-talk from your grounded truth",
     tag: "healing",
-    html: `<h3>🤍 Transforming the Inner Critic</h3><p><strong>What my harsh inner critic is saying right now:</strong></p><blockquote><em>""</em></blockquote><p><strong>How my wisest, most compassionate protector responds:</strong></p><p><br></p>`,
+    html: `<h3>Transforming the Inner Critic</h3><p><strong>What my harsh inner critic is saying right now:</strong></p><blockquote><em>""</em></blockquote><p><strong>How my wisest, most compassionate protector responds:</strong></p><p><br></p>`,
   },
-
   {
     id: "forgiveness-ritual",
     category: "Emotional & Shadow",
-    label: "🕊️ Self-Forgiveness",
+    glyph: "dove",
+    label: "Self-Forgiveness",
     title: "Self-Forgiveness & Grace Note",
     subtitle: "Release guilt over past mistakes or low-energy days",
     tag: "healing",
-    html: `<h3>🕊️ Releasing Self-Judgment</h3><p><strong>What I have been holding against myself lately:</strong></p><p><br></p><p><strong>What I needed at that time that I didn't have:</strong></p><p><br></p><p><strong>My declaration of release:</strong> <em>I forgive myself for...</em></p>`,
+    html: `<h3>Releasing Self-Judgment</h3><p><strong>What I have been holding against myself lately:</strong></p><p><br></p><p><strong>What I needed at that time that I didn't have:</strong></p><p><br></p><p><strong>My declaration of release:</strong> <em>I forgive myself for...</em></p>`,
   },
-
   {
     id: "trigger-deconstruct",
     category: "Emotional & Shadow",
-    label: "⚡ Trigger Unpack",
+    glyph: "bolt",
+    label: "Trigger Unpack",
     title: "Emotional Trigger Deconstruction",
     subtitle: "Trace a strong reaction back to the core need underneath",
     tag: "therapy",
-    html: `<h3>⚡ Anatomy of a Trigger</h3><ul><li><strong>What happened externally (just the camera facts):</strong> </li><li><strong>The story my mind immediately told me about it:</strong> </li><li><strong>How old does this feeling make me feel?</strong> </li><li><strong>The core value or need of mine that wants protection:</strong> </li></ul><p></p>`,
+    html: `<h3>Anatomy of a Trigger</h3><ul><li><strong>What happened externally (just the camera facts):</strong> </li><li><strong>The story my mind immediately told me about it:</strong> </li><li><strong>How old does this feeling make me feel?</strong> </li><li><strong>The core value or need of mine that wants protection:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "unsent-letter",
     category: "Emotional & Shadow",
-    label: "✉️ Unsent Letter",
+    glyph: "envelope",
+    label: "Unsent Letter",
     title: "The Letter That Never Needs to Be Sent",
     subtitle: "Say the unfiltered truth in complete privacy",
     tag: "vent",
-    html: `<h3>✉️ Unsent Sanctuary Letter</h3><p><strong>Dear ____________,</strong></p><p><em>Here is everything I cannot or choose not to say out loud, written strictly for my own peace...</em></p><p><br></p>`,
+    html: `<h3>Unsent Sanctuary Letter</h3><p><strong>Dear ____________,</strong></p><p><em>Here is everything I cannot or choose not to say out loud, written strictly for my own peace...</em></p><p><br></p>`,
   },
-
   {
     id: "overwhelm-triage",
     category: "Emotional & Shadow",
-    label: "🛟 Overwhelm Triage",
+    glyph: "lifebuoy",
+    label: "Overwhelm Triage",
     title: "Mental Load & Overwhelm Triage",
     subtitle: "Empty your head and separate urgent from noise",
     tag: "self-care",
-    html: `<h3>🛟 Mental Load Triage</h3><p><strong>Everything swirling in my head right now:</strong></p><ul><li></li><li></li></ul><p><strong>The ONLY 1 thing that truly matters today:</strong> </p><p><strong>What I can delegate, delay, or drop completely:</strong> </p>`,
+    html: `<h3>Mental Load Triage</h3><p><strong>Everything swirling in my head right now:</strong></p><ul><li></li><li></li></ul><p><strong>The ONLY 1 thing that truly matters today:</strong> </p><p><strong>What I can delegate, delay, or drop completely:</strong> </p>`,
   },
-
   {
     id: "grief-tenderness",
     category: "Emotional & Shadow",
-    label: "🌧️ Holding Grief",
+    glyph: "rain",
+    label: "Holding Grief",
     title: "Space for Grief, Change & Letting Go",
     subtitle: "Honor endings, transitions, or quiet heartache",
     tag: "healing",
-    html: `<h3>🌧️ Honoring What Has Changed</h3><p><strong>What I am grieving or missing right now (a season, a version of me, a connection):</strong></p><p><br></p><p><strong>How I can carry this tenderness gently today without rushing myself to "move on":</strong></p><p></p>`,
+    html: `<h3>Honoring What Has Changed</h3><p><strong>What I am grieving or missing right now (a season, a version of me, a connection):</strong></p><p><br></p><p><strong>How I can carry this tenderness gently today without rushing myself to "move on":</strong></p><p></p>`,
   },
-
   {
     id: "envy-compass",
     category: "Emotional & Shadow",
-    label: "🧭 Desire Compass",
+    glyph: "compass",
+    label: "Desire Compass",
     title: "Turning Comparison into Clarity",
     subtitle: "Decode comparison or envy to discover your own blocked desires",
     tag: "growth",
-    html: `<h3>🧭 Decoding Comparison into Desire</h3><p><strong>Where I noticed myself comparing my life or progress recently:</strong></p><p><br></p><p><strong>What that comparison reveals about a dream I secretly want for myself:</strong></p><p><br></p><p><strong>One authentic step toward my own version of that dream:</strong></p><p></p>`,
+    html: `<h3>Decoding Comparison into Desire</h3><p><strong>Where I noticed myself comparing my life or progress recently:</strong></p><p><br></p><p><strong>What that comparison reveals about a dream I secretly want for myself:</strong></p><p><br></p><p><strong>One authentic step toward my own version of that dream:</strong></p><p></p>`,
   },
 
-  // ================= 4. CBT CLARITY & ANXIETY RELIEF (9) =================
 
   {
     id: "cbt-thought-record",
     category: "CBT & Clarity",
-    label: "🧠 CBT Reframe",
+    glyph: "brain",
+    label: "CBT Reframe",
     title: "Cognitive Behavioral Thought Record",
     subtitle: "Challenge anxious distortions with balanced evidence",
     tag: "therapy",
-    html: `<h3>🧠 CBT Evidence & Balanced Reframe</h3><ul><li><strong>The Automatic Anxious Thought:</strong> </li><li><strong>Distortion Pattern (All-or-nothing, catastrophizing, mind-reading?):</strong> </li><li><strong>Objective Evidence FOR vs. AGAINST this thought:</strong> </li><li><strong>A More Grounded, Balanced Truth:</strong> </li></ul><p></p>`,
+    html: `<h3>CBT Evidence &amp; Balanced Reframe</h3><ul><li><strong>The Automatic Anxious Thought:</strong> </li><li><strong>Distortion Pattern (All-or-nothing, catastrophizing, mind-reading?):</strong> </li><li><strong>Objective Evidence FOR vs. AGAINST this thought:</strong> </li><li><strong>A More Grounded, Balanced Truth:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "anxiety-deescalate",
     category: "CBT & Clarity",
-    label: "🫧 Anxiety De-Escalation",
+    glyph: "breeze",
+    label: "Anxiety De-Escalation",
     title: "Calm the Spiral (Worst / Best / Likely)",
     subtitle: "Step out of catastrophic loops into statistical reality",
     tag: "self-care",
-    html: `<h3>🫧 Stepping Out of the Spiral</h3><ul><li><strong>Worst-case scenario my anxiety is projecting:</strong> </li><li><strong>How I would cope and survive even if that happened:</strong> </li><li><strong>Best-case scenario:</strong> </li><li><strong>Most realistic, ordinary outcome (90% probability):</strong> </li></ul><p></p>`,
+    html: `<h3>Stepping Out of the Spiral</h3><ul><li><strong>Worst-case scenario my anxiety is projecting:</strong> </li><li><strong>How I would cope and survive even if that happened:</strong> </li><li><strong>Best-case scenario:</strong> </li><li><strong>Most realistic, ordinary outcome (90% probability):</strong> </li></ul><p></p>`,
   },
-
   {
     id: "circle-of-control",
     category: "CBT & Clarity",
-    label: "⭕ Circle of Control",
+    glyph: "circle",
+    label: "Circle of Control",
     title: "Inside vs. Outside My Control",
     subtitle: "Reclaim energy from things you cannot control",
     tag: "boundaries",
-    html: `<h3>⭕ The Sovereignty Audit</h3><p><strong>Things I am worrying about that are OUTSIDE my control:</strong></p><ul><li></li></ul><p><strong>Things that are 100% WITHIN my control today (my boundaries, my effort, my breath):</strong></p><ul><li></li></ul>`,
+    html: `<h3>The Sovereignty Audit</h3><p><strong>Things I am worrying about that are OUTSIDE my control:</strong></p><ul><li></li></ul><p><strong>Things that are 100% WITHIN my control today (my boundaries, my effort, my breath):</strong></p><ul><li></li></ul>`,
   },
-
   {
     id: "decision-matrix",
     category: "CBT & Clarity",
-    label: "⚖️ Head, Heart & Gut",
+    glyph: "balance",
+    label: "Head, Heart & Gut",
     title: "Three-Center Decision Matrix",
     subtitle: "Consult your logic, emotions, and somatic intuition",
     tag: "reflection",
-    html: `<h3>⚖️ Consulting Head, Heart & Gut</h3><p><strong>The decision or crossroads in front of me:</strong> </p><ul><li><strong>What my Logical Mind says:</strong> </li><li><strong>What my Emotional Heart feels:</strong> </li><li><strong>What my Deep Gut Instinct knows when I imagine each choice:</strong> </li></ul><p></p>`,
+    html: `<h3>Consulting Head, Heart &amp; Gut</h3><p><strong>The decision or crossroads in front of me:</strong> </p><ul><li><strong>What my Logical Mind says:</strong> </li><li><strong>What my Emotional Heart feels:</strong> </li><li><strong>What my Deep Gut Instinct knows when I imagine each choice:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "imposter-evidence",
     category: "CBT & Clarity",
-    label: "🛡️ Competence File",
+    glyph: "shield",
+    label: "Competence File",
     title: "Dismantling Self-Doubt with Hard Evidence",
     subtitle: "Remind yourself of what you have already overcome",
     tag: "milestone",
-    html: `<h3>🛡️ My Undeniable Evidence File</h3><p><strong>Where self-doubt is trying to shrink me today:</strong></p><p><br></p><p><strong>Three hard things I have already mastered, built, or survived:</strong></p><ol><li></li><li></li><li></li></ol>`,
+    html: `<h3>My Undeniable Evidence File</h3><p><strong>Where self-doubt is trying to shrink me today:</strong></p><p><br></p><p><strong>Three hard things I have already mastered, built, or survived:</strong></p><ol><li></li><li></li><li></li></ol>`,
   },
-
   {
     id: "perfectionism-detox",
     category: "CBT & Clarity",
-    label: "🍃 Good Enough",
+    glyph: "leaf",
+    label: "Good Enough",
     title: "Perfectionism Detox & B+ Permission",
     subtitle: "Trade paralyzing perfectionism for peaceful momentum",
     tag: "healing",
-    html: `<h3>🍃 Permission to Be Human</h3><p><strong>Where I am holding myself to an impossible standard right now:</strong></p><p><br></p><p><strong>What "done and peaceful" looks like instead of "perfect and exhausted":</strong></p><p></p>`,
+    html: `<h3>Permission to Be Human</h3><p><strong>Where I am holding myself to an impossible standard right now:</strong></p><p><br></p><p><strong>What "done and peaceful" looks like instead of "perfect and exhausted":</strong></p><p></p>`,
   },
-
   {
     id: "fear-setting",
     category: "CBT & Clarity",
-    label: "🔦 Fear Setting",
+    glyph: "flashlight",
+    label: "Fear Setting",
     title: "De-Fanging a Bold Action",
     subtitle: "Measure the cost of inaction vs. taking the leap",
     tag: "growth",
-    html: `<h3>🔦 Fear Setting & Cost of Inaction</h3><ul><li><strong>The bold action I am hesitating to take:</strong> </li><li><strong>How I can prevent or repair any stumble along the way:</strong> </li><li><strong>The hidden cost of staying exactly where I am for 6 more months:</strong> </li></ul><p></p>`,
+    html: `<h3>Fear Setting &amp; Cost of Inaction</h3><ul><li><strong>The bold action I am hesitating to take:</strong> </li><li><strong>How I can prevent or repair any stumble along the way:</strong> </li><li><strong>The hidden cost of staying exactly where I am for 6 more months:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "self-compassion-break",
     category: "CBT & Clarity",
-    label: "💗 Compassion Triad",
+    glyph: "heart",
+    label: "Compassion Triad",
     title: "Mindful Self-Compassion Triad",
     subtitle: "Mindfulness, common humanity, and self-kindness",
     tag: "self-care",
-    html: `<h3>💗 Three Pillars of Self-Compassion</h3><ol><li><strong>Mindfulness:</strong> <em>This is a moment of difficulty, and it makes sense that I feel this way.</em></li><li><strong>Common Humanity:</strong> <em>I am not alone; many others have walked through this exact feeling.</em></li><li><strong>Self-Kindness:</strong> <em>The kindest thing I can do for myself in the next hour is...</em></li></ol><p></p>`,
+    html: `<h3>Three Pillars of Self-Compassion</h3><ol><li><strong>Mindfulness:</strong> <em>This is a moment of difficulty, and it makes sense that I feel this way.</em></li><li><strong>Common Humanity:</strong> <em>I am not alone; many others have walked through this exact feeling.</em></li><li><strong>Self-Kindness:</strong> <em>The kindest thing I can do for myself in the next hour is...</em></li></ol><p></p>`,
   },
-
   {
     id: "energy-audit",
     category: "CBT & Clarity",
-    label: "🔋 Battery Audit",
+    glyph: "batteryLow",
+    label: "Battery Audit",
     title: "What Drains Me vs. What Fuels Me",
     subtitle: "Identify energy leaks and high-return rituals",
     tag: "boundaries",
-    html: `<h3>🔋 Personal Energy & Bandwidth Audit</h3><ul><li><strong>🟢 3 things that gave me life and energy recently:</strong> </li><li><strong>🔴 3 things that quietly drained my battery:</strong> </li><li><strong>One boundary I am setting to protect my energy:</strong> </li></ul><p></p>`,
+    html: `<h3>Personal Energy &amp; Bandwidth Audit</h3><ul><li><strong>Fuel — 3 things that gave me life and energy recently:</strong> </li><li><strong>Drain — 3 things that quietly drained my battery:</strong> </li><li><strong>One boundary I am setting to protect my energy:</strong> </li></ul><p></p>`,
   },
 
-  // ================= 5. GOALS, CAREER & LIFE ARCHITECTURE (9) =================
 
   {
     id: "monthly-architecture",
     category: "Goals & Vision",
-    label: "🗓️ Monthly Chapter",
+    glyph: "calendar",
+    label: "Monthly Chapter",
     title: "New Month Theme & Architecture",
     subtitle: "Set the emotional and practical compass for the month",
     tag: "milestone",
-    html: `<h3>🗓️ Designing My Next Chapter</h3><ul><li><strong>My guiding theme or word for this month:</strong> </li><li><strong>What I want more of this month:</strong> </li><li><strong>What I want less of this month:</strong> </li><li><strong>Three meaningful milestones I am excited to build:</strong> </li></ul><p></p>`,
+    html: `<h3>Designing My Next Chapter</h3><ul><li><strong>My guiding theme or word for this month:</strong> </li><li><strong>What I want more of this month:</strong> </li><li><strong>What I want less of this month:</strong> </li><li><strong>Three meaningful milestones I am excited to build:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "life-wheel-audit",
     category: "Goals & Vision",
-    label: "🧭 8-Pillar Audit",
+    glyph: "compass",
+    label: "8-Pillar Audit",
     title: "Holistic Life Balance Check-In",
     subtitle: "Rate and reflect across health, purpose, love, and rest",
     tag: "reflection",
-    html: `<h3>🧭 Holistic Sanctuary Audit (1–10)</h3><ul><li><strong>Physical Vitality & Cycle Health:</strong> /10</li><li><strong>Mental Peace & Emotional Space:</strong> /10</li><li><strong>Career, Study & Purpose:</strong> /10</li><li><strong>Relationships & Intimacy:</strong> /10</li><li><strong>Play, Creativity & Rest:</strong> /10</li></ul><p><strong>The single area asking for my gentlest attention right now:</strong> </p>`,
+    html: `<h3>Holistic Sanctuary Audit (1–10)</h3><ul><li><strong>Physical Vitality &amp; Cycle Health:</strong> /10</li><li><strong>Mental Peace &amp; Emotional Space:</strong> /10</li><li><strong>Career, Study &amp; Purpose:</strong> /10</li><li><strong>Relationships &amp; Intimacy:</strong> /10</li><li><strong>Play, Creativity &amp; Rest:</strong> /10</li></ul><p><strong>The single area asking for my gentlest attention right now:</strong> </p>`,
   },
   {
     id: "ideal-ordinary-day",
     category: "Goals & Vision",
-    label: "🏡 Ideal Ordinary Day",
+    glyph: "home",
+    label: "Ideal Ordinary Day",
     title: "Blueprint of My Ideal Ordinary Tuesday",
     subtitle: "Design a life you don't need a vacation from",
     tag: "growth",
-    html: `<h3>🏡 My Ideal Ordinary Day</h3><ul><li><strong>How my morning begins without rushing:</strong> </li><li><strong>The kind of deep, meaningful work I am doing:</strong> </li><li><strong>How my body moves and what I eat:</strong> </li><li><strong>How my evening winds down in peace:</strong> </li></ul><p></p>`,
+    html: `<h3>My Ideal Ordinary Day</h3><ul><li><strong>How my morning begins without rushing:</strong> </li><li><strong>The kind of deep, meaningful work I am doing:</strong> </li><li><strong>How my body moves and what I eat:</strong> </li><li><strong>How my evening winds down in peace:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "deep-work-log",
     category: "Goals & Vision",
-    label: "💻 Creative & Study Log",
+    glyph: "laptop",
+    label: "Creative & Study Log",
     title: "Deep Focus & Project Breakthroughs",
     subtitle: "Track progress on studies, coding, or creative projects",
     tag: "milestone",
-    html: `<h3>💻 Deep Work & Builder's Log</h3><ul><li><strong>Project or study domain I focused on today:</strong> </li><li><strong>Key breakthrough or problem solved:</strong> </li><li><strong>Next clear step for my next focus session:</strong> </li></ul><p></p>`,
+    html: `<h3>Deep Work &amp; Builder's Log</h3><ul><li><strong>Project or study domain I focused on today:</strong> </li><li><strong>Key breakthrough or problem solved:</strong> </li><li><strong>Next clear step for my next focus session:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "quiet-victories",
     category: "Goals & Vision",
-    label: "🏆 Quiet Victories",
+    glyph: "trophy",
+    label: "Quiet Victories",
     title: "Celebrating Unseen Progress",
     subtitle: "Honor internal growth that doesn't show up on a resume",
     tag: "milestone",
-    html: `<h3>🏆 My Quiet Victories</h3><p><em>Celebrate the wins nobody else sees (holding a boundary, resting without guilt, staying calm, showing up):</em></p><ol><li></li><li></li><li></li></ol>`,
+    html: `<h3>My Quiet Victories</h3><p><em>Celebrate the wins nobody else sees (holding a boundary, resting without guilt, staying calm, showing up):</em></p><ol><li></li><li></li><li></li></ol>`,
   },
-
   {
     id: "habit-friction",
     category: "Goals & Vision",
-    label: "⚙️ Ritual Design",
+    glyph: "gear",
+    label: "Ritual Design",
     title: "Designing Low-Friction Daily Rituals",
     subtitle: "Build sustainable habits that adapt to low-energy days",
     tag: "growth",
-    html: `<h3>⚙️ Sustainable Ritual Architecture</h3><ul><li><strong>The ritual I want to nourish:</strong> </li><li><strong>Full-energy version (15+ mins):</strong> </li><li><strong>Low-energy / Menstrual-phase version (2 mins):</strong> </li></ul><p></p>`,
+    html: `<h3>Sustainable Ritual Architecture</h3><ul><li><strong>The ritual I want to nourish:</strong> </li><li><strong>Full-energy version (15+ mins):</strong> </li><li><strong>Low-energy / Menstrual-phase version (2 mins):</strong> </li></ul><p></p>`,
   },
-
   {
     id: "financial-peace",
     category: "Goals & Vision",
-    label: "💎 Abundance & Value",
+    glyph: "diamond",
+    label: "Abundance & Value",
     title: "Financial Peace & Self-Worth Reflection",
     subtitle: "Align money, boundaries, and long-term security",
     tag: "growth",
-    html: `<h3>💎 Stewardship & Abundance Mindset</h3><ul><li><strong>One financial or career boundary I am proud of holding:</strong> </li><li><strong>An investment in my health, learning, or peace that paid off:</strong> </li><li><strong>My next calm, strategic step toward long-term freedom:</strong> </li></ul><p></p>`,
+    html: `<h3>Stewardship &amp; Abundance Mindset</h3><ul><li><strong>One financial or career boundary I am proud of holding:</strong> </li><li><strong>An investment in my health, learning, or peace that paid off:</strong> </li><li><strong>My next calm, strategic step toward long-term freedom:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "interview-confidence",
     category: "Goals & Vision",
-    label: "🎙️ High-Stakes Prep",
+    glyph: "mic",
+    label: "High-Stakes Prep",
     title: "Pre-Interview / Presentation Grounding",
     subtitle: "Center your voice, story, and composure before big moments",
     tag: "milestone",
-    html: `<h3>🎙️ Poise, Story & Conviction</h3><ul><li><strong>The core value and perspective only I bring to the room:</strong> </li><li><strong>My proudest real-world leadership or project story:</strong> </li><li><strong>My grounding reminder before I speak:</strong> <em>I am prepared, composed, and conversational.</em></li></ul><p></p>`,
+    html: `<h3>Poise, Story &amp; Conviction</h3><ul><li><strong>The core value and perspective only I bring to the room:</strong> </li><li><strong>My proudest real-world leadership or project story:</strong> </li><li><strong>My grounding reminder before I speak:</strong> <em>I am prepared, composed, and conversational.</em></li></ul><p></p>`,
   },
   {
     id: "future-one-year",
     category: "Goals & Vision",
-    label: "🔭 1-Year Horizon",
+    glyph: "telescope",
+    label: "1-Year Horizon",
     title: "One Year From Today",
     subtitle: "Write from the perspective of your life 12 months ahead",
     tag: "growth",
-    html: `<h3>🔭 One Year From Today</h3><p><em>Write in the present tense as if it is exactly one year from today and your quietest prayers have taken root...</em></p><p><br></p>`,
+    html: `<h3>One Year From Today</h3><p><em>Write in the present tense as if it is exactly one year from today and your quietest prayers have taken root...</em></p><p><br></p>`,
   },
 
-  // ===================== 6. LETTERS, RELATIONSHIPS & CREATIVE (9) =======================
 
   {
     id: "letter-future-self",
     category: "Letters & Creative",
-    label: "💌 To Future Me",
+    glyph: "envelope",
+    label: "To Future Me",
     title: "A Letter to My Future Self",
     subtitle: "Send encouragement and perspective across time",
     tag: "milestone",
-    html: `<h3>💌 Dear Future Me,</h3><p><em>When you read this months from now, I want you to remember how much heart you put into this season...</em></p><p><br></p>`,
+    html: `<h3>Dear Future Me,</h3><p><em>When you read this months from now, I want you to remember how much heart you put into this season...</em></p><p><br></p>`,
   },
-
   {
     id: "letter-younger-self",
     category: "Letters & Creative",
-    label: "🧸 To Younger Me",
+    glyph: "ribbon",
+    label: "To Younger Me",
     title: "A Note to My Younger Self",
     subtitle: "Offer the safety and reassurance you once needed",
     tag: "healing",
-    html: `<h3>🧸 Dear Younger Me,</h3><p><em>You didn't have to carry it all alone. Look at how far we have come...</em></p><p><br></p>`,
+    html: `<h3>Dear Younger Me,</h3><p><em>You didn't have to carry it all alone. Look at how far we have come...</em></p><p><br></p>`,
   },
-
   {
     id: "partner-appreciation",
     category: "Letters & Creative",
-    label: "💞 Partner & Love",
+    glyph: "hearts",
+    label: "Partner & Love",
     title: "Love, Intimacy & Partner Appreciation",
     subtitle: "Reflect on connection, tenderness, and shared moments",
     tag: "gratitude",
-    html: `<h3>💞 Reflections on Love & Partnership</h3><ul><li><strong>A moment with my partner recently that made me feel deeply understood or cherished:</strong> </li><li><strong>How I can communicate my needs clearly and lovingly this week:</strong> </li><li><strong>Something sweet I want to do or share together soon:</strong> </li></ul><p></p>`,
+    html: `<h3>Reflections on Love &amp; Partnership</h3><ul><li><strong>A moment with my partner recently that made me feel deeply understood or cherished:</strong> </li><li><strong>How I can communicate my needs clearly and lovingly this week:</strong> </li><li><strong>Something sweet I want to do or share together soon:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "difficult-conversation",
     category: "Letters & Creative",
-    label: "🗣️ Clear Truth",
+    glyph: "speech",
+    label: "Clear Truth",
     title: "Rehearsing a Tender or Difficult Conversation",
     subtitle: "Find calm, non-defensive words before speaking",
     tag: "boundaries",
-    html: `<h3>🗣️ Speaking with Clarity & Grace</h3><ul><li><strong>What I genuinely feel (using "I feel..." instead of blame):</strong> </li><li><strong>What I specifically need or am requesting going forward:</strong> </li><li><strong>How I will stay grounded regardless of their reaction:</strong> </li></ul><p></p>`,
+    html: `<h3>Speaking with Clarity &amp; Grace</h3><ul><li><strong>What I genuinely feel (using "I feel..." instead of blame):</strong> </li><li><strong>What I specifically need or am requesting going forward:</strong> </li><li><strong>How I will stay grounded regardless of their reaction:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "social-battery",
     category: "Letters & Creative",
-    label: "🫂 Connection Audit",
+    glyph: "users",
+    label: "Connection Audit",
     title: "Relationships & Social Sanctuary Check",
     subtitle: "Notice who feels like home where you can exhale",
     tag: "reflection",
-    html: `<h3>🫂 Who Feels Like Home?</h3><ul><li><strong>People in my life around whom my nervous system completely relaxes:</strong> </li><li><strong>A connection I want to nurture and reach out to:</strong> </li><li><strong>Where I need solitude to recharge my social battery:</strong> </li></ul><p></p>`,
+    html: `<h3>Who Feels Like Home?</h3><ul><li><strong>People in my life around whom my nervous system completely relaxes:</strong> </li><li><strong>A connection I want to nurture and reach out to:</strong> </li><li><strong>Where I need solitude to recharge my social battery:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "core-values",
     category: "Letters & Creative",
-    label: "🏛️ Core Values",
+    glyph: "pillar",
+    label: "Core Values",
     title: "My Non-Negotiable Core Values",
     subtitle: "Clarify the principles that guide your decisions",
     tag: "reflection",
-    html: `<h3>🏛️ My Personal Constitution</h3><ul><li><strong>My top 3 non-negotiable values in this season of life:</strong> </li><li><strong>Where my daily schedule currently honors them:</strong> </li><li><strong>One place I am choosing integrity over people-pleasing:</strong> </li></ul><p></p>`,
+    html: `<h3>My Personal Constitution</h3><ul><li><strong>My top 3 non-negotiable values in this season of life:</strong> </li><li><strong>Where my daily schedule currently honors them:</strong> </li><li><strong>One place I am choosing integrity over people-pleasing:</strong> </li></ul><p></p>`,
   },
-
   {
     id: "book-resonance",
     category: "Letters & Creative",
-    label: "📚 Commonplace Note",
+    glyph: "books",
+    label: "Commonplace Note",
     title: "Commonplace Book: Quotes & Ideas",
     subtitle: "Save passages from books, essays, or films that moved you",
     tag: "reflection",
-    html: `<h3>📚 Literary Commonplace Entry</h3><p><strong>Source / Book / Thinker:</strong> </p><blockquote><em>"Paste or write the quote here..."</em></blockquote><p><strong>Why this idea struck a chord in me today:</strong> </p>`,
+    html: `<h3>Literary Commonplace Entry</h3><p><strong>Source / Book / Thinker:</strong> </p><blockquote><em>"Paste or write the quote here..."</em></blockquote><p><strong>Why this idea struck a chord in me today:</strong> </p>`,
   },
-
   {
     id: "poetry-canvas",
     category: "Letters & Creative",
-    label: "🖋️ Poetry & Verse",
+    glyph: "quill",
+    label: "Poetry & Verse",
     title: "Untitled Poem / Lyric Fragment",
     subtitle: "A quiet canvas for free verse, metaphors, and rhythm",
     tag: "poetry",
-    html: `<h3>🖋️ Verse & Imagery</h3><p><em>Write in short lines, imagery, or free verse...</em></p><p><br></p>`,
+    html: `<h3>Verse &amp; Imagery</h3><p><em>Write in short lines, imagery, or free verse...</em></p><p><br></p>`,
   },
-
   {
     id: "three-self-discoveries",
     category: "Letters & Creative",
-    label: "🔮 Self-Discovery",
+    glyph: "crystal",
+    label: "Self-Discovery",
     title: "Three Things I Learned About Myself",
     subtitle: "Document your evolving self-awareness",
     tag: "growth",
-    html: `<h3>🔮 Evolving Self-Portrait</h3><ol><li><strong>Something I realized about how I handle stress:</strong> </li><li><strong>Something that brings me more peace than I expected:</strong> </li><li><strong>A strength in myself I am learning to trust:</strong> </li></ol><p></p>`,
+    html: `<h3>Evolving Self-Portrait</h3><ol><li><strong>Something I realized about how I handle stress:</strong> </li><li><strong>Something that brings me more peace than I expected:</strong> </li><li><strong>A strength in myself I am learning to trust:</strong> </li></ol><p></p>`,
   },
 ];
-
 
 const SOUL_PROMPTS = [
   "What emotion have I been politely ignoring this week, and what is it trying to protect?",
@@ -863,6 +2169,36 @@ const SOUL_PROMPTS = [
   "Describe a moment recently when you felt completely at home in your own skin.",
 ];
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function sanitizeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function safeParseDate(dateStr?: string | null): Date {
+  if (!dateStr) return new Date();
+  const parsed = parseISO(dateStr);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
 
 function stripHtmlToText(html: string): string {
   if (!html) return "";
@@ -873,6 +2209,10 @@ function stripHtmlToText(html: string): string {
     .replace(/<\/h[1-6]>/gi, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
     .trim();
 }
 
@@ -897,13 +2237,19 @@ function getReadingTimeMinutes(words: number): number {
   return Math.max(1, Math.ceil(words / 180));
 }
 
+
+let sharedJournalChimeCtx: AudioContext | null = null;
+
 function playGentleChime() {
   if (typeof window === "undefined") return;
   try {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx: AudioContext = new AudioCtx();
-    if (ctx.state !== "running") {
+    if (!sharedJournalChimeCtx || sharedJournalChimeCtx.state === "closed") {
+      sharedJournalChimeCtx = new AudioCtx();
+    }
+    const ctx = sharedJournalChimeCtx;
+    if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
     const osc = ctx.createOscillator();
@@ -915,12 +2261,10 @@ function playGentleChime() {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.4);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
+    osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 1.45);
   } catch {}
 }
-
-
 
 type SoundscapeMode = "off" | "rain" | "pink" | "zen432" | "custom";
 
@@ -931,6 +2275,7 @@ function useAmbientSoundscape() {
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
   const [volume, setVolume] = useState<number>(0.6);
 
+  const volumeRef = useRef<number>(0.6);
   const ctxRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -975,12 +2320,11 @@ function useAmbientSoundscape() {
           audioElRef.current.src = activeMp3Url;
           audioElRef.current.load();
         }
-        audioElRef.current.volume = volume;
+        audioElRef.current.volume = volumeRef.current;
         try {
           await audioElRef.current.play();
           setIsPlaying(true);
-        } catch (err) {
-          console.warn("Click Play button to start MP3 playback:", err);
+        } catch {
           setIsPlaying(false);
         }
         return;
@@ -1031,7 +2375,8 @@ function useAmbientSoundscape() {
         filter.frequency.value = targetMode === "rain" ? 1000 : 480;
 
         const gainNode = ctx.createGain();
-        gainNode.gain.value = (targetMode === "rain" ? 0.65 : 0.45) * volume;
+        gainNode.gain.value =
+          (targetMode === "rain" ? 0.65 : 0.45) * volumeRef.current;
         gainNodeRef.current = gainNode;
 
         noiseNode.connect(filter);
@@ -1056,7 +2401,7 @@ function useAmbientSoundscape() {
         osc1.frequency.value = 216;
         osc2.frequency.value = 220;
 
-        gainNode.gain.value = 0.12 * volume;
+        gainNode.gain.value = 0.12 * volumeRef.current;
         gainNodeRef.current = gainNode;
 
         osc1.connect(gainNode);
@@ -1077,7 +2422,7 @@ function useAmbientSoundscape() {
         };
       }
     },
-    [stopAll, volume],
+    [stopAll],
   );
 
   const togglePlayPause = useCallback(async () => {
@@ -1127,6 +2472,7 @@ function useAmbientSoundscape() {
 
   const handleVolumeChange = useCallback(
     (nextVol: number) => {
+      volumeRef.current = nextVol;
       setVolume(nextVol);
       if (audioElRef.current) {
         audioElRef.current.volume = nextVol;
@@ -1134,9 +2480,10 @@ function useAmbientSoundscape() {
       if (gainNodeRef.current && ctxRef.current) {
         const multiplier =
           mode === "zen432" ? 0.12 : mode === "rain" ? 0.65 : 0.45;
-        gainNodeRef.current.gain.setValueAtTime(
+        gainNodeRef.current.gain.setTargetAtTime(
           multiplier * nextVol,
           ctxRef.current.currentTime,
+          0.04,
         );
       }
     },
@@ -1146,6 +2493,11 @@ function useAmbientSoundscape() {
   useEffect(() => {
     return () => {
       stopAll();
+      if (audioElRef.current) {
+        audioElRef.current.removeAttribute("src");
+        audioElRef.current.load();
+        audioElRef.current = null;
+      }
       if (customUrlRef.current) {
         URL.revokeObjectURL(customUrlRef.current);
       }
@@ -1165,10 +2517,53 @@ function useAmbientSoundscape() {
   };
 }
 
-/**
- * Synchronizes checklist items inside the editor 
- */
+// ============================================================================
+// CUSTOM NON-EMOJI CHECKLIST STYLING HELPERS
+// ============================================================================
 
+function applyCustomCheckboxStyle(toggleEl: HTMLElement, checked: boolean) {
+  toggleEl.setAttribute("data-checked", checked ? "true" : "false");
+  toggleEl.setAttribute("contenteditable", "false");
+  toggleEl.style.display = "inline-flex";
+  toggleEl.style.alignItems = "center";
+  toggleEl.style.justifyContent = "center";
+  toggleEl.style.width = "16px";
+  toggleEl.style.height = "16px";
+  toggleEl.style.borderRadius = "5px";
+  toggleEl.style.border = checked
+    ? "1.5px solid #a55f78"
+    : "1.5px solid #d990a8";
+  toggleEl.style.backgroundColor = checked ? "#d990a8" : "transparent";
+  toggleEl.style.color = "#ffffff";
+  toggleEl.style.fontSize = "11px";
+  toggleEl.style.fontWeight = "800";
+  toggleEl.style.lineHeight = "1";
+  toggleEl.style.marginRight = "9px";
+  toggleEl.style.verticalAlign = "middle";
+  toggleEl.style.cursor = "pointer";
+  toggleEl.style.userSelect = "none";
+  toggleEl.style.textDecoration = "none";
+  toggleEl.innerHTML = checked
+    ? `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3L4.8 8.9L9.8 3.2"/></svg>`
+    : "";
+}
+
+function buildChecklistBlockHtml(text: string, checked = false): string {
+  const safeText = text ? escapeHtml(text) : "&#8203;";
+  const border = checked ? "#a55f78" : "#d990a8";
+  const bg = checked ? "#d990a8" : "transparent";
+  const checkSvg = checked
+    ? `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3L4.8 8.9L9.8 3.2"/></svg>`
+    : "";
+  const textStyle =
+    checked && text.trim().length > 0
+      ? "text-decoration: line-through; opacity: 0.65;"
+      : "text-decoration: none; opacity: 1;";
+
+  return `<div data-checklist="true" style="margin: 5px 0; display: flex; align-items: baseline;"><span data-check-toggle="true" data-checked="${
+    checked ? "true" : "false"
+  }" contenteditable="false" style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid ${border}; background-color: ${bg}; color: #ffffff; margin-right: 9px; flex-shrink: 0; transform: translateY(2px); cursor: pointer; user-select: none;">${checkSvg}</span><span data-check-text="true" style="flex: 1; ${textStyle}">${safeText}</span></div>`;
+}
 
 function syncChecklistBlockStyles(root: HTMLElement) {
   const checklistBlocks = root.querySelectorAll<HTMLElement>(
@@ -1182,7 +2577,17 @@ function syncChecklistBlockStyles(root: HTMLElement) {
     const textEl = block.querySelector<HTMLElement>('[data-check-text="true"]');
 
     if (toggleEl && textEl) {
-      const isChecked = (toggleEl.textContent || "").includes("☑");
+      const attrChecked = toggleEl.getAttribute("data-checked");
+      const isChecked =
+        attrChecked !== null
+          ? attrChecked === "true"
+          : (toggleEl.textContent || "").includes("\u2611");
+
+      // Upgrade legacy unicode checkboxes silently to custom vector boxes
+      if (attrChecked === null) {
+        applyCustomCheckboxStyle(toggleEl, isChecked);
+      }
+
       const rawText = (textEl.textContent || "").replace(
         /[\u200B\s\u00A0]/g,
         "",
@@ -1200,8 +2605,42 @@ function syncChecklistBlockStyles(root: HTMLElement) {
   });
 }
 
+const DEFAULT_JOURNAL_TAB_TITLE = "Personal Journal Studio | MoonDay";
+
+function formatEntryTabTitle(
+  rawTitle?: string | null,
+  entryDate?: string | null,
+  prefix = "",
+): string {
+  const clean = (rawTitle || "").trim();
+  const baseTitle = clean
+    ? clean
+    : entryDate
+      ? `Untitled Reflection (${format(safeParseDate(entryDate), "MMM d")})`
+      : "Untitled Reflection";
+  return `${prefix}${baseTitle} — Journal | MoonDay`;
+}
+
+function syncRuledSpanSnapping(root: HTMLElement, ruledRowPx: number) {
+  const sizedNodes = root.querySelectorAll<HTMLElement>(
+    "span[style*='font-size'], font[style*='font-size']",
+  );
+  sizedNodes.forEach((el) => {
+    const px = parseFloat(el.style.fontSize || "");
+    if (!Number.isFinite(px) || px <= 0) {
+      el.removeAttribute("data-size-span");
+      return;
+    }
+    const rowsNeeded = Math.max(
+      1,
+      Math.min(3, Math.ceil((px * 1.18) / ruledRowPx)),
+    );
+    el.setAttribute("data-size-span", String(rowsNeeded));
+  });
+}
+
 /**
- *  Stationery Rich Text Editor
+ * Stationery Rich Text Editor
  */
 
 const RichTextEditor = ({
@@ -1213,6 +2652,16 @@ const RichTextEditor = ({
   onPaperStyleChange,
   fontFamilyId,
   onFontFamilyChange,
+  customFontName,
+  onCustomFontNameChange,
+  fontSizePx = 20,
+  onFontSizePxChange,
+  lineSpacing,
+  onLineSpacingChange,
+  marginWidth,
+  onMarginWidthChange,
+  wordGoal,
+  onWordGoalChange,
   isZenMode,
   onToggleZenMode,
   onOpenTemplateModal,
@@ -1225,6 +2674,16 @@ const RichTextEditor = ({
   onPaperStyleChange: (style: PaperStyle) => void;
   fontFamilyId: FontFamilyId;
   onFontFamilyChange: (id: FontFamilyId) => void;
+  customFontName: string;
+  onCustomFontNameChange: (name: string) => void;
+  fontSizePx?: number;
+  onFontSizePxChange?: (size: number) => void;
+  lineSpacing: LineSpacingOption;
+  onLineSpacingChange: (sp: LineSpacingOption) => void;
+  marginWidth: MarginWidthOption;
+  onMarginWidthChange: (m: MarginWidthOption) => void;
+  wordGoal: number;
+  onWordGoalChange: (goal: number) => void;
   isZenMode: boolean;
   onToggleZenMode: () => void;
   onOpenTemplateModal: () => void;
@@ -1233,19 +2692,34 @@ const RichTextEditor = ({
   const savedRangeRef = useRef<Range | null>(null);
   const lastSyncKeyRef = useRef<string>("");
 
+  const [fallbackFontSizePx, setFallbackFontSizePx] = useState<number>(20);
+  const safeFontSizePx =
+    typeof fontSizePx === "number" &&
+    Number.isFinite(fontSizePx) &&
+    fontSizePx >= 12 &&
+    fontSizePx <= 38
+      ? fontSizePx
+      : fallbackFontSizePx;
+
+  const commitFontSizePx = useCallback(
+    (nextSize: number) => {
+      const clamped = Math.max(12, Math.min(38, Math.round(nextSize || 20)));
+      setFallbackFontSizePx(clamped);
+      if (typeof onFontSizePxChange === "function") {
+        onFontSizePxChange(clamped);
+      }
+    },
+    [onFontSizePxChange],
+  );
+
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
+  const [linkError, setLinkError] = useState("");
   const [showFindReplace, setShowFindReplace] = useState(false);
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
-  const [lineSpacing, setLineSpacing] = useState<"1.55" | "1.8" | "2.1">("1.8");
-  const [marginWidth, setMarginWidth] = useState<
-    "narrow" | "standard" | "wide"
-  >("standard");
-  const [wordGoal, setWordGoal] = useState<number>(200);
   const [isSpeaking, setIsSpeaking] = useState(false);
-
-
+  const [customFontDraft, setCustomFontDraft] = useState(customFontName);
 
   const [activeFormats, setActiveFormats] = useState({
     bold: false,
@@ -1253,25 +2727,145 @@ const RichTextEditor = ({
     underline: false,
     strikeThrough: false,
   });
-  const [selectedFontSizeLabel, setSelectedFontSizeLabel] =
-    useState("Normal (Default)");
+
+  const defaultLabelForBaseSize = useMemo(() => {
+    const exact = FONT_SIZES.find(
+      (f) => parseInt(f.size, 10) === safeFontSizePx,
+    );
+    return exact ? exact.label : "Normal (Default)";
+  }, [safeFontSizePx]);
+
+  const [selectedFontSizeLabel, setSelectedFontSizeLabel] = useState(
+    defaultLabelForBaseSize,
+  );
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
 
+  // Apply strict baseline grid across ALL 5 patterned/lined papers 
+
+  const isAlignedPaper = paperStyle !== "blank";
+
+  const activeFontCss = useMemo(
+    () => resolveFontCss(fontFamilyId, customFontName),
+    [fontFamilyId, customFontName],
+  );
+
+  const editorBaseFontPx = useMemo(
+    () => resolveFontSizePx(fontFamilyId, safeFontSizePx),
+    [fontFamilyId, safeFontSizePx],
+  );
+
+  const ruledRowPx = useMemo(() => {
+    const spacingNum = Number(lineSpacing) || 1.8;
+    return Math.max(26, Math.round(editorBaseFontPx * spacingNum));
+  }, [editorBaseFontPx, lineSpacing]);
+
+  useEffect(() => {
+    setSelectedFontSizeLabel(defaultLabelForBaseSize);
+  }, [defaultLabelForBaseSize]);
+
+  useEffect(() => {
+    setCustomFontDraft(customFontName);
+  }, [customFontName]);
+
+  // Inject strict baseline-grid CSS for all 5 lined/patterned papers 
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const legacy = document.getElementById("moonday-journal-ruled-grid-css");
+    if (legacy) legacy.remove();
+
+    const styleId = "moonday-journal-ruled-grid-css-v2";
+    if (document.getElementById(styleId)) return;
+
+    const styleEl = document.createElement("style");
+    styleEl.id = styleId;
+    styleEl.innerHTML = `
+      .moonday-ruled-canvas {
+        line-height: var(--ruled-row) !important;
+      }
+      .moonday-ruled-canvas p,
+      .moonday-ruled-canvas div:not([data-columns="true"]),
+      .moonday-ruled-canvas li,
+      .moonday-ruled-canvas ul,
+      .moonday-ruled-canvas ol,
+      .moonday-ruled-canvas h1,
+      .moonday-ruled-canvas h2,
+      .moonday-ruled-canvas h3,
+      .moonday-ruled-canvas blockquote,
+      .moonday-ruled-canvas pre {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        line-height: var(--ruled-row) !important;
+      }
+      .moonday-ruled-canvas [data-columns="true"] {
+        margin-top: var(--ruled-row) !important;
+        margin-bottom: var(--ruled-row) !important;
+        box-sizing: border-box !important;
+      }
+      .moonday-ruled-canvas h2 {
+        font-size: var(--ruled-h2-size) !important;
+      }
+      .moonday-ruled-canvas h3 {
+        font-size: var(--ruled-h3-size) !important;
+      }
+      .moonday-ruled-canvas hr {
+        margin: 0 !important;
+        border: 0 !important;
+        height: var(--ruled-row) !important;
+        background: linear-gradient(
+          to bottom,
+          transparent calc(50% - 0.5px),
+          rgba(165, 95, 120, 0.32) calc(50% - 0.5px),
+          rgba(165, 95, 120, 0.32) calc(50% + 0.5px),
+          transparent calc(50% + 0.5px)
+        ) !important;
+      }
+      .moonday-ruled-canvas [data-checklist="true"] {
+        margin: 0 !important;
+        min-height: var(--ruled-row) !important;
+        line-height: var(--ruled-row) !important;
+        align-items: center !important;
+      }
+      .moonday-ruled-canvas [data-check-toggle="true"] {
+        transform: none !important;
+      }
+      .moonday-ruled-canvas [data-size-span="1"] {
+        line-height: var(--ruled-row) !important;
+        vertical-align: baseline;
+      }
+      .moonday-ruled-canvas [data-size-span="2"] {
+        line-height: calc(var(--ruled-row) * 2) !important;
+        vertical-align: baseline;
+      }
+      .moonday-ruled-canvas [data-size-span="3"] {
+        line-height: calc(var(--ruled-row) * 3) !important;
+        vertical-align: baseline;
+      }
+    `;
+    document.head.appendChild(styleEl);
+  }, []);
+
+  // Only replace DOM innerHTML when an explicit external sync key changes
+  
   useEffect(() => {
     if (!editorRef.current) return;
-    const keyChanged = lastSyncKeyRef.current !== editorSyncKey;
-    const isFocused = editorRef.current.contains(document.activeElement);
-
-    if (keyChanged || !isFocused) {
-      if (editorRef.current.innerHTML !== (value || "")) {
-        editorRef.current.innerHTML = value || "";
-      }
+    if (lastSyncKeyRef.current !== editorSyncKey) {
+      editorRef.current.innerHTML = value || "";
+      syncChecklistBlockStyles(editorRef.current);
+      syncRuledSpanSnapping(editorRef.current, ruledRowPx);
       lastSyncKeyRef.current = editorSyncKey;
     }
-  }, [value, editorSyncKey]);
+  }, [value, editorSyncKey, ruledRowPx]);
 
+  // Re-snap any inline sized spans whenever ruledRowPx changes 
 
+  useEffect(() => {
+    if (!editorRef.current) return;
+    syncRuledSpanSnapping(editorRef.current, ruledRowPx);
+  }, [ruledRowPx, paperStyle]);
 
   const saveCurrentSelection = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -1284,8 +2878,6 @@ const RichTextEditor = ({
       savedRangeRef.current = sel.getRangeAt(0).cloneRange();
     }
   }, []);
-
-
 
   const restoreSavedSelection = useCallback(() => {
     if (typeof window === "undefined") return null;
@@ -1308,36 +2900,61 @@ const RichTextEditor = ({
         underline: document.queryCommandState("underline"),
         strikeThrough: document.queryCommandState("strikeThrough"),
       });
+
+      const sel = window.getSelection();
+      if (
+        sel &&
+        sel.rangeCount > 0 &&
+        editorRef.current?.contains(sel.anchorNode)
+      ) {
+        let node: Node | null = sel.anchorNode;
+        let inlineSize = "";
+        while (node && node !== editorRef.current) {
+          if (
+            node.nodeType === Node.ELEMENT_NODE &&
+            (node as HTMLElement).style?.fontSize
+          ) {
+            inlineSize = (node as HTMLElement).style.fontSize;
+            break;
+          }
+          node = node.parentNode;
+        }
+        const match = FONT_SIZES.find((f) => f.size === inlineSize);
+        setSelectedFontSizeLabel(match ? match.label : defaultLabelForBaseSize);
+      }
     } catch {}
-  }, []);
-
-
+  }, [defaultLabelForBaseSize]);
 
   const emitChange = useCallback(() => {
     if (editorRef.current) {
       syncChecklistBlockStyles(editorRef.current);
+      syncRuledSpanSnapping(editorRef.current, ruledRowPx);
       onChange(editorRef.current.innerHTML);
     }
     updateActiveStates();
     saveCurrentSelection();
-  }, [onChange, updateActiveStates, saveCurrentSelection]);
+  }, [onChange, updateActiveStates, saveCurrentSelection, ruledRowPx]);
 
   const executeCommand = (command: string, arg: string = "") => {
     editorRef.current?.focus();
     restoreSavedSelection();
+    try {
+      document.execCommand("styleWithCSS", false, "true");
+    } catch {}
     document.execCommand(command, false, arg);
     emitChange();
   };
 
-
-
   const handleFontSizeSelect = (label: string, sizeValue: string) => {
     setSelectedFontSizeLabel(label);
+    const parsedPx = parseInt(sizeValue, 10);
     editorRef.current?.focus();
     const sel = restoreSavedSelection();
 
     if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      document.execCommand("styleWithCSS", false, "true");
+      try {
+        document.execCommand("styleWithCSS", false, "true");
+      } catch {}
       document.execCommand("fontSize", false, "7");
       editorRef.current
         ?.querySelectorAll('font[size="7"], span[style*="xxx-large"]')
@@ -1345,25 +2962,15 @@ const RichTextEditor = ({
           el.removeAttribute("size");
           (el as HTMLElement).style.fontSize = sizeValue;
         });
-    } else {
-      const span = document.createElement("span");
-      span.style.fontSize = sizeValue;
-      span.innerHTML = "&#8203;";
-      if (sel && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        range.insertNode(span);
-        range.setStart(span.firstChild!, 1);
-        range.setEnd(span.firstChild!, 1);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      } else if (editorRef.current) {
-        editorRef.current.appendChild(span);
-      }
+      emitChange();
+    } else if (Number.isFinite(parsedPx)) {
+      commitFontSizePx(parsedPx);
     }
-    emitChange();
   };
 
-
+  const stepBaseFontSize = (delta: number) => {
+    commitFontSizePx(Math.max(12, Math.min(34, safeFontSizePx + delta)));
+  };
 
   const handleColorChange = (
     command: "foreColor" | "hiliteColor",
@@ -1371,7 +2978,9 @@ const RichTextEditor = ({
   ) => {
     editorRef.current?.focus();
     restoreSavedSelection();
-    document.execCommand("styleWithCSS", false, "true");
+    try {
+      document.execCommand("styleWithCSS", false, "true");
+    } catch {}
     document.execCommand(command, false, color);
     saveCurrentSelection();
     if (editorRef.current) {
@@ -1379,8 +2988,6 @@ const RichTextEditor = ({
     }
     updateActiveStates();
   };
-
-
 
   const handleClearFormatting = () => {
     editorRef.current?.focus();
@@ -1392,14 +2999,13 @@ const RichTextEditor = ({
       const plainText = editorRef.current.innerText;
       editorRef.current.innerHTML = plainText
         .split("\n")
-        .map((line) => `<p>${line || "<br>"}</p>`)
+        .map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`)
         .join("");
+      commitFontSizePx(20);
       setSelectedFontSizeLabel("Normal (Default)");
     }
     emitChange();
   };
-
-
 
   const handleTransformCase = (mode: "upper" | "lower" | "title") => {
     editorRef.current?.focus();
@@ -1418,8 +3024,6 @@ const RichTextEditor = ({
     document.execCommand("insertText", false, transformed);
     emitChange();
   };
-
-
 
   const handleInsertChecklist = () => {
     editorRef.current?.focus();
@@ -1443,9 +3047,13 @@ const RichTextEditor = ({
           '[data-check-text="true"]',
         );
         if (toggleEl && textEl) {
-          const currentlyChecked = (toggleEl.textContent || "").includes("☑");
+          const attrChecked = toggleEl.getAttribute("data-checked");
+          const currentlyChecked =
+            attrChecked !== null
+              ? attrChecked === "true"
+              : (toggleEl.textContent || "").includes("\u2611");
           const nextChecked = !currentlyChecked;
-          toggleEl.textContent = nextChecked ? "☑" : "☐";
+          applyCustomCheckboxStyle(toggleEl, nextChecked);
 
           const hasText =
             (textEl.textContent || "").replace(/[\u200B\s\u00A0]/g, "").length >
@@ -1463,24 +3071,25 @@ const RichTextEditor = ({
         }
       }
 
-
-
       const selectedText = !sel.isCollapsed ? sel.toString().trim() : "";
-
       if (selectedText.length > 0) {
-        const checklistHtml = `<div data-checklist="true" style="margin: 4px 0;"><span data-check-toggle="true" style="cursor: pointer; user-select: none; color: #d990a8; font-weight: 700; margin-right: 8px; text-decoration: none; display: inline-block;">☐</span><span data-check-text="true" style="text-decoration: none;">${selectedText}</span></div>`;
-        document.execCommand("insertHTML", false, checklistHtml);
+        document.execCommand(
+          "insertHTML",
+          false,
+          buildChecklistBlockHtml(selectedText, false),
+        );
         emitChange();
         return;
       }
     }
 
-    const emptyChecklistHtml = `<div data-checklist="true" style="margin: 4px 0;"><span data-check-toggle="true" style="cursor: pointer; user-select: none; color: #d990a8; font-weight: 700; margin-right: 8px; text-decoration: none; display: inline-block;">☐</span><span data-check-text="true" style="text-decoration: none;">&#8203;</span></div>`;
-    document.execCommand("insertHTML", false, emptyChecklistHtml);
+    document.execCommand(
+      "insertHTML",
+      false,
+      buildChecklistBlockHtml("", false),
+    );
     emitChange();
   };
-
-
 
   const handleInsertCallout = () => {
     editorRef.current?.focus();
@@ -1488,7 +3097,7 @@ const RichTextEditor = ({
     document.execCommand(
       "insertHTML",
       false,
-      `<blockquote style="padding: 12px 16px; border-left: 4px solid #d990a8; background: rgba(217, 144, 168, 0.1); border-radius: 10px; margin: 12px 0;">✨ <strong>Sanctuary Reflection:</strong> </blockquote><p><br></p>`,
+      `<blockquote style="padding: 12px 16px; border-left: 4px solid #d990a8; background: rgba(217, 144, 168, 0.1); border-radius: 10px; margin: 12px 0;"><span style="display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #a55f78; margin-right: 8px;">Sanctuary Reflection</span> </blockquote><p><br></p>`,
     );
     emitChange();
   };
@@ -1499,12 +3108,10 @@ const RichTextEditor = ({
     document.execCommand(
       "insertHTML",
       false,
-      `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0;"><div style="padding: 12px; border: 1px solid var(--line); border-radius: 10px;"><strong>Column 1 (What I Feel)</strong><p>Write here...</p></div><div style="padding: 12px; border: 1px solid var(--line); border-radius: 10px;"><strong>Column 2 (What I Need)</strong><p>Write here...</p></div></div><p><br></p>`,
+      `<div data-columns="true" style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0;"><div style="padding: 12px; border: 1px solid var(--line); border-radius: 10px;"><strong>Column 1 (What I Feel)</strong><p>Write here...</p></div><div style="padding: 12px; border: 1px solid var(--line); border-radius: 10px;"><strong>Column 2 (What I Need)</strong><p>Write here...</p></div></div><p><br></p>`,
     );
     emitChange();
   };
-
-
 
   const handleInsertCodeBlock = () => {
     editorRef.current?.focus();
@@ -1512,7 +3119,7 @@ const RichTextEditor = ({
     document.execCommand(
       "insertHTML",
       false,
-      `<pre style="padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; font-family: monospace; font-size: 13px; margin: 10px 0;">Note / Verse block...</pre><p><br></p>`,
+      `<pre style="padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; font-family: 'JetBrains Mono', monospace; font-size: 13px; margin: 10px 0;">Note / Verse block...</pre><p><br></p>`,
     );
     emitChange();
   };
@@ -1529,42 +3136,62 @@ const RichTextEditor = ({
     emitChange();
   };
 
-
-
   const handleReplaceAll = () => {
     if (!findText.trim() || !editorRef.current) return;
-    const currentHtml = editorRef.current.innerHTML;
     const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "gi");
-    const updated = currentHtml.replace(regex, replaceText);
-    editorRef.current.innerHTML = updated;
+
+    const walker = document.createTreeWalker(
+      editorRef.current,
+      NodeFilter.SHOW_TEXT,
+    );
+    const textNodes: Text[] = [];
+    let current = walker.nextNode();
+    while (current) {
+      textNodes.push(current as Text);
+      current = walker.nextNode();
+    }
+
+    textNodes.forEach((node) => {
+      if (!node.nodeValue) return;
+      const updated = node.nodeValue.replace(regex, () => replaceText);
+      if (updated !== node.nodeValue) {
+        node.nodeValue = updated;
+      }
+    });
+
     emitChange();
   };
 
   const handleInsertLink = (e: React.MouseEvent | React.FormEvent) => {
     e.preventDefault();
-    let url = linkUrl.trim();
-    if (url) {
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        url = `https://${url}`;
-      }
-      editorRef.current?.focus();
-      const sel = restoreSavedSelection();
-      const selectedText =
-        sel && !sel.isCollapsed && sel.toString().trim() ? sel.toString() : url;
-
-      const linkHTML = `<a href="${url}" target="_blank" rel="noopener noreferrer" title="Opens: ${url}" style="color: #d990a8; text-decoration: underline; font-weight: 600; cursor: pointer;">${selectedText}</a>`;
-      document.execCommand("insertHTML", false, linkHTML);
-      emitChange();
-      setLinkUrl("");
-      setShowLinkInput(false);
+    const safeUrl = sanitizeHttpUrl(linkUrl);
+    if (!safeUrl) {
+      setLinkError("Enter a valid http:// or https:// web address.");
+      return;
     }
+
+    editorRef.current?.focus();
+    const sel = restoreSavedSelection();
+    const selectedText =
+      sel && !sel.isCollapsed && sel.toString().trim()
+        ? sel.toString()
+        : safeUrl;
+
+    const escapedHref = escapeHtml(safeUrl);
+    const escapedLabel = escapeHtml(selectedText);
+    const linkHTML = `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer" title="Opens: ${escapedHref}" style="color: #d990a8; text-decoration: underline; font-weight: 600; cursor: pointer;">${escapedLabel}</a>`;
+    document.execCommand("insertHTML", false, linkHTML);
+    emitChange();
+    setLinkUrl("");
+    setLinkError("");
+    setShowLinkInput(false);
   };
 
   const toggleVoiceDictation = () => {
     if (typeof window === "undefined") return;
     const SpeechRecognition =
-      (window as any).SpeechRecognition ||
+      (window as any).SpeechRecognition || 
       (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
@@ -1582,7 +3209,6 @@ const RichTextEditor = ({
     recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = "en-US";
-
 
     recognition.onstart = () => setIsListening(true);
     recognition.onend = () => setIsListening(false);
@@ -1621,6 +3247,17 @@ const RichTextEditor = ({
     window.speechSynthesis.speak(utterance);
   };
 
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     const anchor = target.closest("a");
@@ -1642,9 +3279,13 @@ const RichTextEditor = ({
         '[data-check-text="true"]',
       );
 
-      const isCurrentlyChecked = (checkToggle.textContent || "").includes("☑");
+      const attrChecked = checkToggle.getAttribute("data-checked");
+      const isCurrentlyChecked =
+        attrChecked !== null
+          ? attrChecked === "true"
+          : (checkToggle.textContent || "").includes("\u2611");
       const nextChecked = !isCurrentlyChecked;
-      checkToggle.textContent = nextChecked ? "☑" : "☐";
+      applyCustomCheckboxStyle(checkToggle, nextChecked);
 
       if (textSpan) {
         const actualText = (textSpan.textContent || "").replace(
@@ -1663,31 +3304,20 @@ const RichTextEditor = ({
       return;
     }
 
-    const trimmed = (target.textContent || "").trimStart();
-    if (trimmed.startsWith("☐") || trimmed.startsWith("☑")) {
-      const rect = target.getBoundingClientRect();
-      if (e.clientX - rect.left <= 36) {
-        const isChecked = trimmed.startsWith("☑");
-        const nextChecked = !isChecked;
-        const textAfterBox = trimmed.slice(1);
-        const hasActualText =
-          textAfterBox.replace(/[\u200B\s\u00A0]/g, "").length > 0;
-
-        target.setAttribute("data-checklist", "true");
-        target.style.margin = "4px 0";
-        target.innerHTML = `<span data-check-toggle="true" style="cursor: pointer; user-select: none; color: #d990a8; font-weight: 700; margin-right: 8px; text-decoration: none; display: inline-block;">${
-          nextChecked ? "☑" : "☐"
-        }</span><span data-check-text="true" style="${
-          nextChecked && hasActualText
-            ? "text-decoration: line-through; opacity: 0.65;"
-            : "text-decoration: none; opacity: 1;"
-        }">${textAfterBox || "&#8203;"}</span>`;
-        emitChange();
+    if (target !== editorRef.current) {
+      const trimmed = (target.textContent || "").trimStart();
+      if (trimmed.startsWith("\u2610") || trimmed.startsWith("\u2611")) {
+        const rect = target.getBoundingClientRect();
+        if (e.clientX - rect.left <= 36) {
+          const isChecked = trimmed.startsWith("\u2611");
+          const nextChecked = !isChecked;
+          const textAfterBox = trimmed.slice(1).trimStart();
+          target.outerHTML = buildChecklistBlockHtml(textAfterBox, nextChecked);
+          emitChange();
+        }
       }
     }
   };
-
-
 
   const wordCount = useMemo(() => getWordCount(value), [value]);
   const charCount = useMemo(() => stripHtmlToText(value).length, [value]);
@@ -1696,70 +3326,123 @@ const RichTextEditor = ({
   const readMins = useMemo(() => getReadingTimeMinutes(wordCount), [wordCount]);
   const goalProgress = Math.min(100, Math.round((wordCount / wordGoal) * 100));
 
-  const activeFontCss =
-    FONT_FAMILIES.find((f) => f.id === fontFamilyId)?.css ||
-    FONT_FAMILIES[0].css;
+ const paperCanvasStyle = useMemo<React.CSSProperties>(() => {
+   const verticalPad =
+     marginWidth === "narrow" ? 28 : marginWidth === "wide" ? 20 : 24;
 
-  const paperCanvasStyle = useMemo<React.CSSProperties>(() => {
-    const base: React.CSSProperties = {
-      fontFamily: activeFontCss,
-      fontSize: "18px",
-      lineHeight:
-        paperStyle === "ruled" || paperStyle === "cornell"
-          ? "32px"
-          : lineSpacing,
-      backgroundAttachment: "local",
-    };
+   // Exact baseline Y position inside each ruledRowPx row so text sits ON the line
 
-    if (paperStyle === "ruled") {
-      return {
-        ...base,
-        backgroundImage:
-          "linear-gradient(to bottom, transparent 31px, var(--line) 32px)",
-        backgroundSize: "100% 32px",
-      };
-    }
-    if (paperStyle === "dots") {
-      return {
-        ...base,
-        backgroundImage:
-          "radial-gradient(var(--line) 1.4px, transparent 1.4px)",
-        backgroundSize: "22px 22px",
-      };
-    }
-    if (paperStyle === "grid") {
-      return {
-        ...base,
-        backgroundImage:
-          "linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px)",
-        backgroundSize: "26px 26px",
-      };
-    }
-    if (paperStyle === "cornell") {
-      return {
-        ...base,
-        paddingLeft: "68px",
-        backgroundImage:
-          "linear-gradient(to right, transparent 52px, rgba(217, 144, 168, 0.45) 52px, rgba(217, 144, 168, 0.45) 54px, transparent 54px), linear-gradient(to bottom, transparent 31px, var(--line) 32px)",
-        backgroundSize: "100% 100%, 100% 32px",
-      };
-    }
-    if (paperStyle === "linen") {
-      return {
-        ...base,
-        backgroundImage:
-          "repeating-linear-gradient(45deg, transparent, transparent 11px, var(--line) 11px, var(--line) 12px), repeating-linear-gradient(-45deg, transparent, transparent 11px, var(--line) 11px, var(--line) 12px)",
-      };
-    }
-    return base;
-  }, [paperStyle, activeFontCss, lineSpacing]);
+   const baselineRatio = resolveFontBaselineRatio(fontFamilyId);
+   const baselineOffsetPx = Math.min(
+     ruledRowPx - 2,
+     Math.max(
+       14,
+       Math.round(
+         (ruledRowPx - editorBaseFontPx) / 2 +
+           editorBaseFontPx * baselineRatio +
+           2,
+       ),
+     ),
+   );
+   const dotPosY = baselineOffsetPx - Math.round(ruledRowPx / 2);
 
-  const paddingClass =
+   const h2SizePx = Math.min(
+     Math.round(ruledRowPx * 0.68),
+     editorBaseFontPx + 4,
+   );
+   const h3SizePx = Math.min(
+     Math.round(ruledRowPx * 0.6),
+     editorBaseFontPx + 2,
+   );
+
+   const base = {
+     fontFamily: activeFontCss,
+     fontSize: `${editorBaseFontPx}px`,
+     lineHeight: isAlignedPaper ? `${ruledRowPx}px` : lineSpacing,
+     paddingTop: `${isAlignedPaper ? ruledRowPx : verticalPad}px`,
+     paddingBottom: `${isAlignedPaper ? ruledRowPx : verticalPad}px`,
+     backgroundAttachment: "local",
+     "--ruled-row": `${ruledRowPx}px`,
+     "--ruled-h2-size": `${h2SizePx}px`,
+     "--ruled-h3-size": `${h3SizePx}px`,
+   } as React.CSSProperties;
+
+   if (paperStyle === "ruled") {
+     return {
+       ...base,
+       backgroundImage:
+         "linear-gradient(to bottom, rgba(165, 95, 120, 0.28) 1px, transparent 1px)",
+       backgroundSize: `100% ${ruledRowPx}px`,
+       backgroundPosition: `0px ${baselineOffsetPx}px`,
+       backgroundOrigin: "padding-box",
+     };
+   }
+
+   if (paperStyle === "cornell") {
+     return {
+       ...base,
+       paddingLeft: "72px",
+       backgroundImage:
+         "linear-gradient(to right, transparent 54px, rgba(217, 144, 168, 0.58) 54px, rgba(217, 144, 168, 0.58) 56px, transparent 56px), linear-gradient(to bottom, rgba(165, 95, 120, 0.28) 1px, transparent 1px)",
+       backgroundSize: `100% 100%, 100% ${ruledRowPx}px`,
+       backgroundPosition: `0px 0px, 0px ${baselineOffsetPx}px`,
+       backgroundOrigin: "padding-box, padding-box",
+     };
+   }
+
+   if (paperStyle === "dots") {
+     return {
+       ...base,
+       backgroundImage:
+         "radial-gradient(circle, rgba(165, 95, 120, 0.42) 1.45px, transparent 1.45px)",
+       backgroundSize: `${ruledRowPx}px ${ruledRowPx}px`,
+       backgroundPosition: `0px ${dotPosY}px`,
+       backgroundOrigin: "padding-box",
+     };
+   }
+
+   if (paperStyle === "grid") {
+     return {
+       ...base,
+       backgroundImage:
+         "linear-gradient(to right, rgba(165, 95, 120, 0.15) 1px, transparent 1px), linear-gradient(to bottom, rgba(165, 95, 120, 0.25) 1px, transparent 1px)",
+       backgroundSize: `${ruledRowPx}px ${ruledRowPx}px, ${ruledRowPx}px ${ruledRowPx}px`,
+       backgroundPosition: `0px 0px, 0px ${baselineOffsetPx}px`,
+       backgroundOrigin: "padding-box, padding-box",
+     };
+   }
+
+   if (paperStyle === "linen") {
+     return {
+       ...base,
+       backgroundImage:
+         "linear-gradient(to bottom, rgba(165, 95, 120, 0.22) 1px, transparent 1px), repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(165, 95, 120, 0.07) 10px, rgba(165, 95, 120, 0.07) 11px), repeating-linear-gradient(-45deg, transparent, transparent 10px, rgba(165, 95, 120, 0.07) 10px, rgba(165, 95, 120, 0.07) 11px)",
+       backgroundSize: `100% ${ruledRowPx}px, auto, auto`,
+       backgroundPosition: `0px ${baselineOffsetPx}px, 0px 0px, 0px 0px`,
+       backgroundOrigin: "padding-box, padding-box, padding-box",
+     };
+   }
+
+   return base;
+ }, [
+   paperStyle,
+   isAlignedPaper,
+   activeFontCss,
+   editorBaseFontPx,
+   ruledRowPx,
+   lineSpacing,
+   marginWidth,
+   fontFamilyId,
+ ]);
+
+  // Horizontal padding only (vertical padding is locked to ruledRowPx in paperCanvasStyle)
+
+  const horizontalPaddingClass =
     marginWidth === "narrow"
-      ? "px-8 sm:px-20 py-7"
+      ? "px-8 sm:px-20"
       : marginWidth === "wide"
-        ? "px-4 sm:px-5 py-5"
-        : "px-5 sm:px-10 py-6";
+        ? "px-4 sm:px-5"
+        : "px-5 sm:px-10";
 
   return (
     <div className="border border-line rounded-2xl bg-white overflow-hidden shadow-soft focus-within:border-[#d990a8] transition-all flex flex-col">
@@ -2025,7 +3708,7 @@ const RichTextEditor = ({
             type="button"
             onMouseDown={saveCurrentSelection}
             onClick={handleInsertChecklist}
-            title="Interactive Checklist Item (Click ☐ to strike through text when written)"
+            title="Interactive Checklist Item"
             className="p-1.5 rounded-lg hover:bg-white text-[#a55f78] cursor-pointer"
           >
             <CheckSquare className="w-3.5 h-3.5" />
@@ -2050,6 +3733,7 @@ const RichTextEditor = ({
             type="button"
             onClick={() => {
               if (!showLinkInput) saveCurrentSelection();
+              setLinkError("");
               setShowLinkInput((prev) => !prev);
             }}
             title="Insert Hyperlink"
@@ -2072,7 +3756,6 @@ const RichTextEditor = ({
         </div>
 
         {/* Right Studio Controls: Read Aloud, Voice Dictation & Zen Mode */}
-
 
         <div className="flex items-center gap-1.5 ml-auto">
           <button
@@ -2150,14 +3833,12 @@ const RichTextEditor = ({
         </div>
       </div>
 
-
-      {/* SECONDARY AMBIENCE BAR: 6 PAPER CANVASES, 6 FONTS, SPACING & MARGINS */}
-
+      {/* SECONDARY AMBIENCE BAR: PAPER CANVASES, FONT, PAGE TEXT SIZE, SPACING & MARGINS */}
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-white border-b border-line/60 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-muted mr-1">
-            Paper Canvas (6):
+            Paper:
           </span>
           {PAPER_CANVASES.map((p) => (
             <button
@@ -2194,15 +3875,69 @@ const RichTextEditor = ({
             </select>
           </div>
 
+          {fontFamilyId === "custom" && (
+            <div className="flex items-center gap-1 bg-[#fcf9fa] border border-[#d990a8] rounded-lg px-2 py-0.5">
+              <input
+                type="text"
+                value={customFontDraft}
+                onChange={(e) => setCustomFontDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    onCustomFontNameChange(customFontDraft);
+                  }
+                }}
+                onBlur={() => onCustomFontNameChange(customFontDraft)}
+                placeholder="Google Font (e.g. Playfair Display)"
+                className="bg-transparent outline-none text-[11px] font-bold text-ink w-40"
+              />
+              <button
+                type="button"
+                onClick={() => onCustomFontNameChange(customFontDraft)}
+                className="px-1.5 py-0.5 rounded bg-[#a55f78] text-white text-[10px] font-bold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          )}
+
+
+          <div className="flex items-center gap-1 bg-[#fcf9fa] border border-line rounded-lg px-1.5 py-0.5">
+            <span className="text-[10px] font-bold text-muted px-0.5">
+              Size:
+            </span>
+            <button
+              type="button"
+              onClick={() => stepBaseFontSize(-2)}
+              title="Decrease page font size"
+              className="px-1.5 py-0.5 rounded text-[10.5px] font-extrabold text-muted hover:text-ink hover:bg-white cursor-pointer"
+            >
+              A-
+            </button>
+            <span className="text-[10.5px] font-bold text-ink tabular-nums min-w-[28px] text-center">
+              {safeFontSizePx}px
+            </span>
+            <button
+              type="button"
+              onClick={() => stepBaseFontSize(2)}
+              title="Increase page font size"
+              className="px-1.5 py-0.5 rounded text-[10.5px] font-extrabold text-muted hover:text-ink hover:bg-white cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
+
           <div className="flex items-center gap-1 bg-[#fcf9fa] border border-line rounded-lg px-2 py-0.5">
             <span className="text-[10px] font-bold text-muted">Spacing:</span>
             {(["1.55", "1.8", "2.1"] as const).map((sp) => (
               <button
                 key={sp}
                 type="button"
-                onClick={() => setLineSpacing(sp)}
-                className={`px-1 rounded text-[10px] font-bold cursor-pointer ${
-                  lineSpacing === sp ? "text-[#a55f78]" : "text-muted"
+                onClick={() => onLineSpacingChange(sp)}
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold cursor-pointer transition-all border ${
+                  lineSpacing === sp
+                    ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]"
+                    : "text-muted border-transparent hover:text-ink"
                 }`}
               >
                 {sp}x
@@ -2222,9 +3957,11 @@ const RichTextEditor = ({
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setMarginWidth(m.id)}
-                className={`px-1 rounded text-[10px] font-bold cursor-pointer ${
-                  marginWidth === m.id ? "text-[#a55f78]" : "text-muted"
+                onClick={() => onMarginWidthChange(m.id)}
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold cursor-pointer transition-all border ${
+                  marginWidth === m.id
+                    ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]"
+                    : "text-muted border-transparent hover:text-ink"
                 }`}
               >
                 {m.label}
@@ -2234,9 +3971,7 @@ const RichTextEditor = ({
         </div>
       </div>
 
-
       {/* FIND & REPLACE BAR */}
-
 
       {showFindReplace && (
         <div className="flex flex-wrap items-center gap-2 p-2.5 bg-[#fcf9fa] border-b border-line text-xs">
@@ -2271,19 +4006,19 @@ const RichTextEditor = ({
         </div>
       )}
 
-
       {/* LINK INSERTION POPOVER */}
 
-
-
       {showLinkInput && (
-        <div className="flex items-center gap-2 p-2.5 bg-[#fcf9fa] border-b border-line text-xs">
+        <div className="flex flex-wrap items-center gap-2 p-2.5 bg-[#fcf9fa] border-b border-line text-xs">
           <input
             type="url"
             value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
+            onChange={(e) => {
+              setLinkUrl(e.target.value);
+              if (linkError) setLinkError("");
+            }}
             placeholder="Paste URL (https://...)"
-            className="flex-1 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="flex-1 min-w-[200px] px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
             autoFocus
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -2301,17 +4036,23 @@ const RichTextEditor = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowLinkInput(false)}
+            onClick={() => {
+              setShowLinkInput(false);
+              setLinkError("");
+            }}
             className="px-2.5 py-1.5 bg-slate-100 text-muted rounded-lg font-bold text-xs cursor-pointer"
           >
             Cancel
           </button>
+          {linkError && (
+            <span className="w-full text-[11px] font-semibold text-rose-500">
+              {linkError}
+            </span>
+          )}
         </div>
       )}
 
-
-      {/* LUXURY WRITING CANVAS */}
-
+      {/* WRITING CANVAS */}
 
       <div
         ref={editorRef}
@@ -2328,6 +4069,7 @@ const RichTextEditor = ({
         }}
         onInput={(e) => {
           syncChecklistBlockStyles(e.currentTarget);
+          syncRuledSpanSnapping(e.currentTarget, ruledRowPx);
           onChange(e.currentTarget.innerHTML);
           saveCurrentSelection();
           updateActiveStates();
@@ -2335,13 +4077,12 @@ const RichTextEditor = ({
         aria-label={placeholder}
         data-placeholder={placeholder}
         style={paperCanvasStyle}
-        className={`w-full ${
-          isZenMode ? "min-h-[60vh]" : "min-h-[320px]"
-        } ${paddingClass} text-ink outline-none overflow-y-auto resize-y empty:before:content-[attr(data-placeholder)] empty:before:text-muted/55 [&_h2]:text-[22px] [&_h2]:font-extrabold [&_h2]:mt-3 [&_h2]:mb-1.5 [&_h3]:text-[18px] [&_h3]:font-bold [&_h3]:mt-2.5 [&_h3]:mb-1 [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:my-2.5 [&_hr]:my-4 [&_hr]:border-line [&_a]:text-[#d990a8] [&_a]:underline [&_a]:cursor-pointer [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6`}
+        className={`w-full ${isAlignedPaper ? "moonday-ruled-canvas" : ""} ${
+          isZenMode ? "min-h-[65vh]" : "min-h-[340px]"
+        } ${horizontalPaddingClass} text-ink outline-none overflow-y-auto resize-y empty:before:content-[attr(data-placeholder)] empty:before:text-muted/55 [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_h2]:text-[22px] [&_h2]:font-extrabold [&_h2]:mt-3 [&_h2]:mb-1.5 [&_h3]:text-[18px] [&_h3]:font-bold [&_h3]:mt-2.5 [&_h3]:mb-1 [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:my-2.5 [&_hr]:my-4 [&_hr]:border-line [&_a]:text-[#d990a8] [&_a]:underline [&_a]:cursor-pointer [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6`}
       />
 
       {/* TELEMETRY FOOTER & CUSTOMIZABLE WORD GOAL BAR */}
-
 
       <div className="bg-[#fcf9fa] border-t border-line px-4 py-2 flex flex-wrap justify-between items-center gap-3 text-[11px] font-semibold text-muted tabular-nums select-none">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -2349,7 +4090,7 @@ const RichTextEditor = ({
           <select
             aria-label="Word Goal Target"
             value={wordGoal}
-            onChange={(e) => setWordGoal(Number(e.target.value))}
+            onChange={(e) => onWordGoalChange(Number(e.target.value))}
             className="bg-white border border-line rounded px-1.5 py-0.5 text-[10.5px] font-bold text-ink cursor-pointer"
           >
             <option value={100}>100w</option>
@@ -2368,16 +4109,17 @@ const RichTextEditor = ({
             {goalProgress}%
           </span>
 
-          <button
-            type="button"
-            onClick={onOpenTemplateModal}
-            className="ml-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#a55f78] hover:underline cursor-pointer"
-          >
-            <BookMarked className="w-3 h-3" />
-            <span>Browse 54 Templates</span>
-          </button>
+          {!isZenMode && (
+            <button
+              type="button"
+              onClick={onOpenTemplateModal}
+              className="ml-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#a55f78] hover:underline cursor-pointer"
+            >
+              <BookMarked className="w-3 h-3" />
+              <span>Browse 54 Templates</span>
+            </button>
+          )}
         </div>
-
 
         <div className="flex flex-wrap items-center gap-3">
           <span>
@@ -2395,8 +4137,7 @@ const RichTextEditor = ({
       </div>
     </div>
   );
-
-};
+};;
 
 export default function JournalPage() {
   const router = useRouter();
@@ -2420,8 +4161,38 @@ export default function JournalPage() {
 
   const [isComposing, setIsComposing] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
-  const [paperStyle, setPaperStyle] = useState<PaperStyle>("ruled");
-  const [fontFamilyId, setFontFamilyId] = useState<FontFamilyId>("serif");
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [openComposerPanels, setOpenComposerPanels] = useState({
+    templates: false,
+    context: false,
+    tags: false,
+  });
+
+  const [userDefaultPrefs, setUserDefaultPrefs] =
+    useState<JournalStylePrefs>(DEFAULT_STYLE_PREFS);
+  const [paperStyle, setPaperStyle] = useState<PaperStyle>(
+    DEFAULT_STYLE_PREFS.paperStyle,
+  );
+  const [fontFamilyId, setFontFamilyId] = useState<FontFamilyId>(
+    DEFAULT_STYLE_PREFS.fontFamilyId,
+  );
+  const [customFontName, setCustomFontName] = useState<string>(
+    DEFAULT_STYLE_PREFS.customFontName,
+  );
+  const [fontSizePx, setFontSizePx] = useState<number>(
+    DEFAULT_STYLE_PREFS.fontSizePx,
+  );
+  const [lineSpacing, setLineSpacing] = useState<LineSpacingOption>(
+    DEFAULT_STYLE_PREFS.lineSpacing,
+  );
+  const [marginWidth, setMarginWidth] = useState<MarginWidthOption>(
+    DEFAULT_STYLE_PREFS.marginWidth,
+  );
+  const [wordGoal, setWordGoal] = useState<number>(
+    DEFAULT_STYLE_PREFS.wordGoal,
+  );
+
   const [promptIndex, setPromptIndex] = useState(0);
   const [editorSyncKey, setEditorSyncKey] = useState("init");
   const [activeUserId, setActiveUserId] = useState("local-user");
@@ -2443,32 +4214,60 @@ export default function JournalPage() {
   } = useAmbientSoundscape();
   const mp3InputRef = useRef<HTMLInputElement | null>(null);
 
+  // Drift-free wall-clock flow timer (Strict Mode safe, no double chimes)
+
   const [customTimerMins, setCustomTimerMins] = useState<number>(15);
   const [timerSeconds, setTimerSeconds] = useState<number>(15 * 60);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
   const [showTimerConfig, setShowTimerConfig] = useState<boolean>(false);
   const [customMinInput, setCustomMinInput] = useState<string>("15");
+  const timerEndTimeRef = useRef<number | null>(null);
+  const timerCompletedLockRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!timerRunning) return;
+    if (!timerRunning) {
+      timerEndTimeRef.current = null;
+      return;
+    }
+
+    if (!timerEndTimeRef.current) {
+      const startSecs = timerSeconds > 0 ? timerSeconds : customTimerMins * 60;
+      if (timerSeconds <= 0) setTimerSeconds(startSecs);
+      timerCompletedLockRef.current = false;
+      timerEndTimeRef.current = Date.now() + startSecs * 1000;
+    }
+
     const interval = setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          playGentleChime();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      if (!timerEndTimeRef.current) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((timerEndTimeRef.current - Date.now()) / 1000),
+      );
+      setTimerSeconds((prev) => (prev === remaining ? prev : remaining));
+    }, 250);
+
     return () => clearInterval(interval);
+
+
+
   }, [timerRunning]);
 
+  useEffect(() => {
+    if (!timerRunning || timerSeconds > 0 || timerCompletedLockRef.current) {
+      return;
+    }
+    timerCompletedLockRef.current = true;
+    timerEndTimeRef.current = null;
+    setTimerRunning(false);
+    playGentleChime();
+  }, [timerRunning, timerSeconds]);
 
   const applyCustomTimerMinutes = (mins: number) => {
     const clamped = Math.max(1, Math.min(240, Math.round(mins || 15)));
     setCustomTimerMins(clamped);
     setCustomMinInput(String(clamped));
+    timerEndTimeRef.current = null;
+    timerCompletedLockRef.current = false;
     setTimerRunning(false);
     setTimerSeconds(clamped * 60);
     setShowTimerConfig(false);
@@ -2483,11 +4282,138 @@ export default function JournalPage() {
   const [currentCreatedAt, setCurrentCreatedAt] = useState<string | null>(null);
   const [currentUpdatedAt, setCurrentUpdatedAt] = useState<string | null>(null);
   const draftCreatedAtRef = useRef<string | null>(null);
+  const hasRestoredDraftRef = useRef(false);
+  const hasHydratedUrlEntryRef = useRef(false);
+  const prefsSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isComposingRef = useRef(false);
+  const notesRef = useRef<any[]>([]);
+  const userDefaultPrefsRef = useRef<JournalStylePrefs>(DEFAULT_STYLE_PREFS);
+
+  useEffect(() => {
+    isComposingRef.current = isComposing;
+  }, [isComposing]);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+
+  useEffect(() => {
+    userDefaultPrefsRef.current = userDefaultPrefs;
+  }, [userDefaultPrefs]);
 
   const [starredIds, setStarredIds] = useState<Record<string, boolean>>({});
   const [pinnedIds, setPinnedIds] = useState<Record<string, boolean>>({});
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+
+  const currentStylePrefs = useMemo<JournalStylePrefs>(
+    () => ({
+      fontFamilyId,
+      customFontName,
+      paperStyle,
+      lineSpacing,
+      marginWidth,
+      fontSizePx,
+      wordGoal,
+    }),
+    [
+      fontFamilyId,
+      customFontName,
+      fontSizePx,
+      paperStyle,
+      lineSpacing,
+      marginWidth,
+      wordGoal,
+    ],
+  );
+
+  const syncBrowserHistory = useCallback(
+    (
+      entry: { id: string; title?: string; entry_date?: string } | null,
+      view: "read" | "edit" | "new" | null,
+      replace = false,
+    ) => {
+      if (typeof window === "undefined") return;
+      const basePath = window.location.pathname || "/journal";
+      const params = new URLSearchParams();
+      let nextTitle = DEFAULT_JOURNAL_TAB_TITLE;
+
+      if (entry?.id && (view === "read" || view === "edit")) {
+        params.set("entry", entry.id);
+        const slug = slugifyJournalTitle(entry.title);
+        if (slug) params.set("ref", slug);
+        if (view === "edit") params.set("mode", "edit");
+        nextTitle = formatEntryTabTitle(
+          entry.title,
+          entry.entry_date,
+          view === "edit" ? "Editing: " : "",
+        );
+      } else if (view === "new") {
+        params.set("mode", "new");
+        nextTitle = "New Reflection — Journal | MoonDay";
+      }
+
+      const qs = params.toString();
+      const targetUrl = qs ? `${basePath}?${qs}` : basePath;
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+
+      const preservedNextState =
+        window.history.state && typeof window.history.state === "object"
+          ? {
+              ...window.history.state,
+              __moondayJournal: { id: entry?.id || null, view },
+            }
+          : { __moondayJournal: { id: entry?.id || null, view } };
+
+      if (replace || currentFull === targetUrl) {
+        window.history.replaceState(preservedNextState, "", targetUrl);
+      } else {
+        window.history.pushState(preservedNextState, "", targetUrl);
+      }
+
+      document.title = nextTitle;
+      window.requestAnimationFrame(() => {
+        document.title = nextTitle;
+      });
+    },
+    [],
+  );
+
+  const desiredTabTitle = useMemo(() => {
+    if (readingNote) {
+      return formatEntryTabTitle(readingNote.title, readingNote.entry_date);
+    }
+    if (isComposing) {
+      if (editingId) {
+        return formatEntryTabTitle(title, entryDate, "Editing: ");
+      }
+      return title.trim()
+        ? formatEntryTabTitle(title, entryDate)
+        : "New Reflection — Journal | MoonDay";
+    }
+    return DEFAULT_JOURNAL_TAB_TITLE;
+  }, [readingNote, isComposing, editingId, title, entryDate]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = desiredTabTitle;
+    const t = window.setTimeout(() => {
+      if (document.title !== desiredTabTitle) {
+        document.title = desiredTabTitle;
+      }
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [desiredTabTitle]);
+
+
+useEffect(() => {
+  ensureGoogleFontsLoaded(fontFamilyId, customFontName);
+}, [fontFamilyId, customFontName]);
+  useEffect(() => {
+    return () => {
+      if (prefsSyncTimerRef.current) clearTimeout(prefsSyncTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -2518,6 +4444,17 @@ export default function JournalPage() {
     }
   };
 
+  const applyStylePrefsToState = useCallback((prefs: JournalStylePrefs) => {
+    setFontFamilyId(prefs.fontFamilyId);
+    setFontSizePx(prefs.fontSizePx);
+    setCustomFontName(prefs.customFontName);
+    setPaperStyle(prefs.paperStyle);
+    setLineSpacing(prefs.lineSpacing);
+    setMarginWidth(prefs.marginWidth);
+    setWordGoal(prefs.wordGoal);
+    ensureGoogleFontsLoaded(prefs.fontFamilyId, prefs.customFontName);
+  }, []);
+
   const {
     isOnline,
     status,
@@ -2539,9 +4476,13 @@ export default function JournalPage() {
     draftKeySuffix: editingId || "new_journal_draft",
     initialServerUpdatedAt: currentUpdatedAt,
     onServerRestore: (serverData: any) => {
+      const serverTags = Array.isArray(serverData.tags) ? serverData.tags : [];
       setTitle(serverData.title || "");
       setContent(serverData.content || "");
-      setTags(serverData.tags || []);
+      setTags(serverTags);
+      applyStylePrefsToState(
+        extractStyleFromTags(serverTags, DEFAULT_STYLE_PREFS),
+      );
       setCurrentCreatedAt(serverData.created_at || null);
       setCurrentUpdatedAt(serverData.updated_at || null);
       draftCreatedAtRef.current = serverData.created_at || null;
@@ -2549,8 +4490,76 @@ export default function JournalPage() {
     },
   });
 
+  const resetComposer = useCallback(() => {
+    setEntryDate(format(new Date(), "yyyy-MM-dd"));
+    setTitle("");
+    setContent("");
+    setTags([]);
+    setEditingId(null);
+    setCurrentCreatedAt(null);
+    setCurrentUpdatedAt(null);
+    draftCreatedAtRef.current = null;
+    applyStylePrefsToState(userDefaultPrefsRef.current);
+    setOpenComposerPanels({ templates: false, context: false, tags: false });
+    setEditorSyncKey(`reset-${Date.now()}`);
+  }, [applyStylePrefsToState]);
+
+  const openReader = useCallback(
+    (note: any, options?: { skipHistory?: boolean }) => {
+      setIsComposing(false);
+      setIsZenMode(false);
+      setReadingNote(note);
+      if (!options?.skipHistory) {
+        syncBrowserHistory({ id: note.id, title: note.title }, "read");
+      }
+    },
+    [syncBrowserHistory],
+  );
+
+  const closeReader = useCallback(
+    (options?: { skipHistory?: boolean }) => {
+      setReadingNote(null);
+      if (!options?.skipHistory) {
+        syncBrowserHistory(null, null);
+      }
+    },
+    [syncBrowserHistory],
+  );
+
+  const openEditor = useCallback(
+    (note: any, options?: { skipHistory?: boolean }) => {
+      setReadingNote(null);
+      setEntryDate(note.entry_date);
+      setTitle(note.title || "");
+      setContent(note.content || "");
+      const noteTags = Array.isArray(note.tags) ? note.tags : [];
+      setTags(noteTags);
+      applyStylePrefsToState(
+        extractStyleFromTags(noteTags, DEFAULT_STYLE_PREFS),
+      );
+      setEditingId(note.id);
+      const initialCreated = note.created_at || note.updated_at || null;
+      setCurrentCreatedAt(initialCreated);
+      setCurrentUpdatedAt(note.updated_at || null);
+      draftCreatedAtRef.current = initialCreated;
+      setOpenComposerPanels({ templates: false, context: false, tags: false });
+      setEditorSyncKey(`edit-${note.id}-${Date.now()}`);
+      setIsComposing(true);
+      if (!options?.skipHistory) {
+        syncBrowserHistory({ id: note.id, title: note.title }, "edit");
+      }
+    },
+    [applyStylePrefsToState, syncBrowserHistory],
+  );
 
   const fetchNotes = useCallback(async () => {
+  
+    const cachedNotes = readInstantCache<any[]>("journal_notes");
+    if (cachedNotes && cachedNotes.length > 0) {
+      setNotes(cachedNotes);
+      setLoading(false);
+    }
+
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -2561,6 +4570,35 @@ export default function JournalPage() {
     }
     setActiveUserId(user.id);
 
+    const cloudPrefs = user.user_metadata?.journal_prefs as
+      | Partial<JournalStylePrefs>
+      | undefined;
+
+    let localCachedPrefs: Partial<JournalStylePrefs> = {};
+    if (typeof window !== "undefined") {
+      try {
+        localCachedPrefs = JSON.parse(
+          localStorage.getItem(`moonday_journal_prefs_${user.id}`) || "{}",
+        );
+      } catch {}
+    }
+
+    const resolvedDefaults: JournalStylePrefs = {
+      ...DEFAULT_STYLE_PREFS,
+      ...localCachedPrefs,
+      ...(cloudPrefs || {}),
+      fontSizePx:
+        typeof cloudPrefs?.fontSizePx === "number"
+          ? cloudPrefs.fontSizePx
+          : typeof localCachedPrefs?.fontSizePx === "number"
+            ? localCachedPrefs.fontSizePx
+            : DEFAULT_STYLE_PREFS.fontSizePx,
+    };
+    setUserDefaultPrefs(resolvedDefaults);
+    if (!isComposingRef.current) {
+      applyStylePrefsToState(resolvedDefaults);
+    }
+
     const { data } = await supabase
       .from("personal_notes")
       .select("*")
@@ -2568,22 +4606,155 @@ export default function JournalPage() {
       .order("entry_date", { ascending: false })
       .order("created_at", { ascending: false });
 
-    if (data) setNotes(data);
+    if (data) {
+      setNotes(data);
+      writeInstantCache("journal_notes", data);
+
+      data.forEach((n: any) => {
+        const entryPrefs = extractStyleFromTags(n.tags, DEFAULT_STYLE_PREFS);
+        ensureGoogleFontsLoaded(
+          entryPrefs.fontFamilyId,
+          entryPrefs.customFontName,
+        );
+      });
+
+      if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
+        hasHydratedUrlEntryRef.current = true;
+        const params = new URLSearchParams(window.location.search);
+        const urlEntryId = params.get("entry");
+        const urlMode = params.get("mode");
+
+        if (urlEntryId) {
+          const matched = data.find(
+            (n: any) => String(n.id) === String(urlEntryId),
+          );
+          if (matched) {
+            if (urlMode === "edit") {
+              openEditor(matched, { skipHistory: true });
+              syncBrowserHistory(
+                {
+                  id: matched.id,
+                  title: matched.title,
+                  entry_date: matched.entry_date,
+                },
+                "edit",
+                true,
+              );
+            } else {
+              openReader(matched, { skipHistory: true });
+              syncBrowserHistory(
+                {
+                  id: matched.id,
+                  title: matched.title,
+                  entry_date: matched.entry_date,
+                },
+                "read",
+                true,
+              );
+            }
+          } else {
+            syncBrowserHistory(null, null, true);
+          }
+        } else if (urlMode === "new") {
+          resetComposer();
+          setIsComposing(true);
+          syncBrowserHistory(null, "new", true);
+        }
+      }
+    }
     setLoading(false);
-  }, [supabase]);
+  }, [
+    supabase,
+    applyStylePrefsToState,
+    openEditor,
+    openReader,
+    resetComposer,
+    syncBrowserHistory,
+  ]);
 
   useEffect(() => {
     fetchNotes();
+  }, [fetchNotes]);
+
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const urlEntryId = params.get("entry");
+      const urlMode = params.get("mode");
+
+      if (urlEntryId) {
+        const matched = notesRef.current.find(
+          (n: any) => String(n.id) === String(urlEntryId),
+        );
+        if (matched) {
+          if (urlMode === "edit") {
+            openEditor(matched, { skipHistory: true });
+          } else {
+            openReader(matched, { skipHistory: true });
+          }
+          return;
+        }
+      }
+
+      if (urlMode === "new") {
+        setReadingNote(null);
+        resetComposer();
+        setIsComposing(true);
+        return;
+      }
+
+      setReadingNote(null);
+      setIsComposing(false);
+      setIsZenMode(false);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [openEditor, openReader, resetComposer]);
+
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showTemplateModal) {
+        setShowTemplateModal(false);
+      } else if (showTimerConfig) {
+        setShowTimerConfig(false);
+      } else if (readingNote) {
+        closeReader();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showTemplateModal, showTimerConfig, readingNote, closeReader]);
+
+  useEffect(() => {
+    if (hasRestoredDraftRef.current || activeUserId === "local-user") return;
+    hasRestoredDraftRef.current = true;
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("entry")) return;
+    }
 
     async function restoreUnsavedDraft() {
       const existing = await checkExistingDraft();
       if (existing && existing.payload) {
         const p = existing.payload as Record<string, any>;
         if (p.content || p.title) {
+          const draftTags = Array.isArray(p.tags) ? p.tags : [];
+          const restoredTitle =
+            p.title === "Untitled Entry" ? "" : p.title || "";
           setEntryDate(existing.date || format(new Date(), "yyyy-MM-dd"));
-          setTitle(p.title === "Untitled Entry" ? "" : p.title || "");
+          setTitle(restoredTitle);
           setContent(p.content || "");
-          setTags(Array.isArray(p.tags) ? p.tags : []);
+          setTags(draftTags);
+          applyStylePrefsToState(
+            extractStyleFromTags(draftTags, userDefaultPrefsRef.current),
+          );
           setEditingId(existing.recordId || null);
           if (p.created_at) {
             setCurrentCreatedAt(p.created_at);
@@ -2594,14 +4765,33 @@ export default function JournalPage() {
           }
           setEditorSyncKey(`draft-${Date.now()}`);
           setIsComposing(true);
+          if (existing.recordId) {
+            syncBrowserHistory(
+              { id: existing.recordId, title: restoredTitle },
+              "edit",
+              true,
+            );
+          } else {
+            syncBrowserHistory(null, "new", true);
+          }
         }
       }
     }
     restoreUnsavedDraft();
-  }, [fetchNotes, checkExistingDraft]);
+  }, [
+    activeUserId,
+    checkExistingDraft,
+    applyStylePrefsToState,
+    syncBrowserHistory,
+  ]);
 
   const generatePayload = useCallback(
-    (currentTitle: string, currentContent: string, currentTags: string[]) => {
+    (
+      currentTitle: string,
+      currentContent: string,
+      currentTags: string[],
+      styleOverride?: JournalStylePrefs,
+    ) => {
       const timestamps = buildSyncTimestamps({
         created_at: currentCreatedAt || draftCreatedAtRef.current,
         updated_at: currentUpdatedAt,
@@ -2611,16 +4801,79 @@ export default function JournalPage() {
         draftCreatedAtRef.current = timestamps.created_at;
       }
 
+      const mergedTags = mergeStyleIntoTags(
+        currentTags,
+        styleOverride || currentStylePrefs,
+      );
+
       return {
         id: editingId || undefined,
         title: currentTitle || "Untitled Reflection",
         content: currentContent,
-        tags: currentTags,
+        tags: mergedTags,
         created_at: timestamps.created_at,
         updated_at: timestamps.updated_at,
       };
     },
-    [editingId, currentCreatedAt, currentUpdatedAt],
+    [editingId, currentCreatedAt, currentUpdatedAt, currentStylePrefs],
+  );
+
+  const updateStylePreference = useCallback(
+    (patch: Partial<JournalStylePrefs>) => {
+      const nextPrefs: JournalStylePrefs = {
+        ...currentStylePrefs,
+        ...patch,
+        customFontName:
+          patch.customFontName !== undefined
+            ? sanitizeCustomFontName(patch.customFontName)
+            : currentStylePrefs.customFontName,
+      };
+
+      applyStylePrefsToState(nextPrefs);
+
+      const nextTags = mergeStyleIntoTags(tags, nextPrefs);
+      setTags(nextTags);
+
+      if (isComposing && (stripHtmlToText(content) || title.trim())) {
+        triggerAutosave(
+          generatePayload(title, content, nextTags, nextPrefs),
+          false,
+        );
+      }
+
+      if (!editingId) {
+        setUserDefaultPrefs(nextPrefs);
+
+        if (typeof window !== "undefined" && activeUserId !== "local-user") {
+          try {
+            localStorage.setItem(
+              `moonday_journal_prefs_${activeUserId}`,
+              JSON.stringify(nextPrefs),
+            );
+          } catch {}
+        }
+
+        if (prefsSyncTimerRef.current) clearTimeout(prefsSyncTimerRef.current);
+        prefsSyncTimerRef.current = setTimeout(() => {
+          supabase.auth
+            .updateUser({ data: { journal_prefs: nextPrefs } })
+            .catch(() => {});
+        }, 900);
+      }
+    },
+    [
+      currentStylePrefs,
+      applyStylePrefsToState,
+      tags,
+      editingId,
+      activeUserId,
+      isComposing,
+      content,
+      title,
+      triggerAutosave,
+      generatePayload,
+      supabase,
+    ],
   );
 
   const addTagValue = (rawTag: string) => {
@@ -2633,7 +4886,6 @@ export default function JournalPage() {
     }
   };
 
-
   const togglePrefixTag = (prefix: string, fullTag: string) => {
     const withoutPrefix = tags.filter((t) => !t.startsWith(`${prefix}:`));
     const isAlreadySelected = tags.includes(fullTag);
@@ -2644,7 +4896,6 @@ export default function JournalPage() {
     triggerAutosave(generatePayload(title, content, nextTags), false);
   };
 
-
   const handleApplyTemplate = (tpl: JournalTemplate) => {
     const nextTitle = title.trim() ? title : tpl.title;
     const nextContent = content.trim() ? `${content}<br>${tpl.html}` : tpl.html;
@@ -2654,14 +4905,18 @@ export default function JournalPage() {
     setTags(nextTags);
     setEditorSyncKey(`tpl-${tpl.id}-${Date.now()}`);
     setShowTemplateModal(false);
-    if (!isComposing) setIsComposing(true);
+    setOpenComposerPanels((p) => ({ ...p, templates: false }));
+    if (!isComposing) {
+      setIsComposing(true);
+      syncBrowserHistory(null, "new");
+    }
     triggerAutosave(generatePayload(nextTitle, nextContent, nextTags), false);
   };
 
   const handleInsertSoulPrompt = () => {
     const promptText = SOUL_PROMPTS[promptIndex % SOUL_PROMPTS.length];
     setPromptIndex((prev) => prev + 1);
-    const promptBlock = `<blockquote style="padding: 12px 16px; border-left: 4px solid #d990a8; background: rgba(217, 144, 168, 0.1); border-radius: 10px; margin: 10px 0;">💭 <em>${promptText}</em></blockquote><p><br></p>`;
+    const promptBlock = `<blockquote style="padding: 12px 16px; border-left: 4px solid #d990a8; background: rgba(217, 144, 168, 0.1); border-radius: 10px; margin: 10px 0;"><span style="display: block; font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #a55f78; margin-bottom: 4px;">Reflection Prompt</span><em>${escapeHtml(promptText)}</em></blockquote><p><br></p>`;
     const nextContent = content.trim()
       ? `${content}${promptBlock}`
       : promptBlock;
@@ -2669,7 +4924,6 @@ export default function JournalPage() {
     setEditorSyncKey(`prompt-${Date.now()}`);
     triggerAutosave(generatePayload(title, nextContent, tags), false);
   };
-
 
   const handleAddTag = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && tagInput.trim()) {
@@ -2685,25 +4939,37 @@ export default function JournalPage() {
     triggerAutosave(generatePayload(title, content, newTags), false);
   };
 
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stripHtmlToText(content).trim()) return;
+    if (isSaving || !stripHtmlToText(content).trim()) return;
+    setIsSaving(true);
 
-    const payload = generatePayload(title, content, tags);
-    const success = await saveEntry(payload, true);
+    try {
+      const payload = generatePayload(title, content, tags);
+      const success = await saveEntry(payload, true);
 
+      if (!editingId) {
+        if (prefsSyncTimerRef.current) {
+          clearTimeout(prefsSyncTimerRef.current);
+          prefsSyncTimerRef.current = null;
+        }
+        try {
+          await supabase.auth.updateUser({
+            data: { journal_prefs: currentStylePrefs },
+          });
+        } catch {}
+      }
 
-    if (success) {
-      selectSoundscape("off");
-      setIsComposing(false);
-      setIsZenMode(false);
-      resetComposer();
-      await fetchNotes();
-      router.refresh();
-    } else if (!isOnline) {
-      setNotes((prev) => [
-        {
+      if (success) {
+        selectSoundscape("off");
+        setIsComposing(false);
+        setIsZenMode(false);
+        resetComposer();
+        syncBrowserHistory(null, null);
+        await fetchNotes();
+        router.refresh();
+      } else if (!isOnline) {
+        const offlineEntry = {
           id: editingId || `offline-${Date.now()}`,
           entry_date: entryDate,
           title: payload.title,
@@ -2711,16 +4977,22 @@ export default function JournalPage() {
           tags: payload.tags,
           created_at: payload.created_at,
           updated_at: payload.updated_at,
-        },
-        ...prev,
-      ]);
-      selectSoundscape("off");
-      setIsComposing(false);
-      setIsZenMode(false);
-      resetComposer();
+        };
+        setNotes((prev) =>
+          editingId
+            ? prev.map((n) => (n.id === editingId ? offlineEntry : n))
+            : [offlineEntry, ...prev],
+        );
+        selectSoundscape("off");
+        setIsComposing(false);
+        setIsZenMode(false);
+        resetComposer();
+        syncBrowserHistory(null, null);
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
-
 
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this journal entry?")) return;
@@ -2735,21 +5007,17 @@ export default function JournalPage() {
       return;
     }
 
-    if (readingNote?.id === id) setReadingNote(null);
+    if (readingNote?.id === id) {
+      closeReader();
+    }
+    if (editingId === id) {
+      setIsComposing(false);
+      setIsZenMode(false);
+      resetComposer();
+      syncBrowserHistory(null, null);
+    }
     await fetchNotes();
     router.refresh();
-  };
-
-  const resetComposer = () => {
-    setEntryDate(format(new Date(), "yyyy-MM-dd"));
-    setTitle("");
-    setContent("");
-    setTags([]);
-    setEditingId(null);
-    setCurrentCreatedAt(null);
-    setCurrentUpdatedAt(null);
-    draftCreatedAtRef.current = null;
-    setEditorSyncKey(`reset-${Date.now()}`);
   };
 
   const handleCancel = async () => {
@@ -2758,28 +5026,16 @@ export default function JournalPage() {
     resetComposer();
     setIsComposing(false);
     setIsZenMode(false);
+    syncBrowserHistory(null, null);
   };
-
-
-  const openEditor = (note: any) => {
-    setReadingNote(null);
-    setEntryDate(note.entry_date);
-    setTitle(note.title);
-    setContent(note.content);
-    setTags(note.tags || []);
-    setEditingId(note.id);
-    const initialCreated = note.created_at || note.updated_at || null;
-    setCurrentCreatedAt(initialCreated);
-    setCurrentUpdatedAt(note.updated_at || null);
-    draftCreatedAtRef.current = initialCreated;
-    setEditorSyncKey(`edit-${note.id}-${Date.now()}`);
-    setIsComposing(true);
-  };
-
 
   const handleExportEntryMarkdown = (note: any) => {
     const plain = stripHtmlToText(note.content);
-    const md = `# ${note.title || "Untitled Reflection"}\n**Date:** ${note.entry_date}\n**Tags:** ${(note.tags || []).map((t: string) => `#${t}`).join(" ")}\n\n---\n\n${plain}\n`;
+    const visibleTags = (note.tags || []).filter(
+      (t: string) => !isInternalTag(t),
+    );
+
+    const md = `# ${note.title || "Untitled Reflection"}\n**Date:** ${note.entry_date}\n**Tags:** ${visibleTags.map((t: string) => `#${t}`).join(" ")}\n\n---\n\n${plain}\n`;
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2790,7 +5046,6 @@ export default function JournalPage() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
-
 
   const handleExportAllAnthology = (formatType: "md" | "json") => {
     if (notes.length === 0) return;
@@ -2808,7 +5063,6 @@ export default function JournalPage() {
       URL.revokeObjectURL(url);
       return;
     }
-
 
     const anthologyMd = notes
       .map(
@@ -2829,12 +5083,13 @@ export default function JournalPage() {
     URL.revokeObjectURL(url);
   };
 
-
   const handleCopyEntry = async (note: any) => {
     const plain = `${note.title}\n(${note.entry_date})\n\n${stripHtmlToText(note.content)}`;
-    await navigator.clipboard.writeText(plain);
-    setCopiedId(note.id);
-    setTimeout(() => setCopiedId(null), 2000);
+    try {
+      await navigator.clipboard.writeText(plain);
+      setCopiedId(note.id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {}
   };
 
   const journalStats = useMemo(() => {
@@ -2858,21 +5113,27 @@ export default function JournalPage() {
       }
     });
 
+    const today = new Date();
     const sortedDates = Array.from(uniqueDates).sort().reverse();
     let streak = 0;
     if (sortedDates.length > 0) {
-      streak = 1;
-      for (let i = 1; i < sortedDates.length; i++) {
-        const diff = differenceInCalendarDays(
-          parseISO(sortedDates[i - 1]),
-          parseISO(sortedDates[i]),
-        );
-        if (diff <= 2) streak += 1;
-        else break;
+      const daysSinceLatest = differenceInCalendarDays(
+        today,
+        safeParseDate(sortedDates[0]),
+      );
+      if (daysSinceLatest <= 2) {
+        streak = 1;
+        for (let i = 1; i < sortedDates.length; i++) {
+          const diff = differenceInCalendarDays(
+            safeParseDate(sortedDates[i - 1]),
+            safeParseDate(sortedDates[i]),
+          );
+          if (diff <= 2) streak += 1;
+          else break;
+        }
       }
     }
 
-    const today = new Date();
     const heatmapDays = Array.from({ length: 84 }).map((_, idx) => {
       const d = subDays(today, 83 - idx);
       const dateStr = format(d, "yyyy-MM-dd");
@@ -2911,14 +5172,7 @@ export default function JournalPage() {
     notes.forEach((n) => {
       if (Array.isArray(n.tags)) {
         n.tags.forEach((t: string) => {
-          if (
-            t &&
-            t.trim() &&
-            !t.startsWith("mood:") &&
-            !t.startsWith("weather:") &&
-            !t.startsWith("phase:") &&
-            !t.startsWith("energy:")
-          ) {
+          if (t && t.trim() && !isInternalTag(t)) {
             set.add(t.trim());
           }
         });
@@ -2953,8 +5207,11 @@ export default function JournalPage() {
       const titleMatch = (n.title || "").toLowerCase().includes(q);
       const tagMatch =
         Array.isArray(n.tags) &&
-        n.tags.some((t: string) => t.toLowerCase().includes(q));
-
+        n.tags.some(
+          (t: string) =>
+            !STYLE_TAG_PREFIXES.some((prefix) => t.startsWith(prefix)) &&
+            t.toLowerCase().includes(q),
+        );
       return titleMatch || plainBody.includes(q) || tagMatch;
     });
 
@@ -3029,8 +5286,7 @@ export default function JournalPage() {
         onKeepServer={resolveKeepServer}
       />
 
-      {/* 1.SANCTUARY MASTHEAD */}
-
+      {/* 1. SANCTUARY MASTHEAD */}
 
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
         <div>
@@ -3039,8 +5295,11 @@ export default function JournalPage() {
             <span>Private Literary Sanctuary • Encrypted Reflections</span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-[26px] sm:text-[32px] font-extrabold text-ink tracking-tight leading-none">
-              Personal Journal Studio 📔
+            <h2 className="inline-flex items-center gap-2.5 text-[26px] sm:text-[32px] font-extrabold text-ink tracking-tight leading-none">
+              <span>Personal Journal Studio</span>
+              <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] shrink-0">
+                <SanctuaryGlyph name="journal" className="w-5 h-5" />
+              </span>
             </h2>
             {isComposing && (
               <SaveStatusBadge status={status} lastSavedAt={lastSavedAt} />
@@ -3052,7 +5311,6 @@ export default function JournalPage() {
           </p>
         </div>
 
-
         {!isComposing && (
           <div className="flex flex-wrap items-center gap-2">
             {notes.length > 0 && (
@@ -3061,7 +5319,7 @@ export default function JournalPage() {
                 onClick={() => {
                   const randomNote =
                     notes[Math.floor(Math.random() * notes.length)];
-                  if (randomNote) setReadingNote(randomNote);
+                  if (randomNote) openReader(randomNote);
                 }}
                 title="Rediscover a random past reflection"
                 className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-line hover:border-[#d990a8] text-muted hover:text-ink rounded-xl text-[12px] font-bold transition-all shadow-2xs cursor-pointer"
@@ -3083,9 +5341,16 @@ export default function JournalPage() {
             <button
               type="button"
               onClick={() => {
+                const promptText =
+                  SOUL_PROMPTS[promptIndex % SOUL_PROMPTS.length];
+                setPromptIndex((prev) => prev + 1);
+                const promptBlock = `<blockquote style="padding: 12px 16px; border-left: 4px solid #d990a8; background: rgba(217, 144, 168, 0.1); border-radius: 10px; margin: 10px 0;"><span style="display: block; font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #a55f78; margin-bottom: 4px;">Reflection Prompt</span><em>${escapeHtml(promptText)}</em></blockquote><p><br></p>`;
+
                 resetComposer();
-                handleInsertSoulPrompt();
+                setContent(promptBlock);
+                setEditorSyncKey(`prompt-new-${Date.now()}`);
                 setIsComposing(true);
+                syncBrowserHistory(null, "new");
               }}
               className="flex items-center gap-1.5 px-4 py-2.5 bg-white border border-line hover:border-[#d990a8] text-[#a55f78] rounded-xl text-[12.5px] font-bold transition-all shadow-2xs cursor-pointer"
             >
@@ -3098,6 +5363,7 @@ export default function JournalPage() {
               onClick={() => {
                 resetComposer();
                 setIsComposing(true);
+                syncBrowserHistory(null, "new");
               }}
               className="flex items-center gap-2 px-5 py-2.5 bg-[#d990a8] text-white rounded-xl text-[13px] font-bold hover:brightness-95 transition-all shadow-[0_6px_20px_-6px_rgba(217,144,168,0.65)] active:scale-[0.98] cursor-pointer"
             >
@@ -3109,7 +5375,6 @@ export default function JournalPage() {
       </div>
 
       {/* 2. EXECUTIVE SANCTUARY TELEMETRY + 12-WEEK CONSISTENCY HEATMAP */}
-
 
       {!isComposing && (
         <div className="space-y-4 mb-6">
@@ -3127,8 +5392,6 @@ export default function JournalPage() {
                 <BookOpen className="w-4 h-4" />
               </div>
             </div>
-
-
 
             <div className="bg-white border border-line rounded-2xl p-4 shadow-soft flex items-center justify-between">
               <div>
@@ -3195,7 +5458,7 @@ export default function JournalPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-14 sm:grid-cols-28 gap-1.5 pt-1">
+              <div className="grid grid-cols-12 sm:grid-cols-[repeat(28,minmax(0,1fr))] gap-1.5 pt-1">
                 {journalStats.heatmapDays.map((cell) => {
                   const intensityClass =
                     cell.words === 0
@@ -3233,7 +5496,6 @@ export default function JournalPage() {
                   )}
                 </div>
 
-
                 <div className="flex flex-wrap gap-1.5">
                   {MOOD_AURAS.map((aura) => {
                     const count = journalStats.auraCounts[aura.tag] || 0;
@@ -3245,13 +5507,17 @@ export default function JournalPage() {
                         onClick={() =>
                           setSelectedAuraFilter(isSelected ? "all" : aura.tag)
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
                           isSelected
                             ? "bg-[#a55f78] text-white border-[#a55f78]"
                             : "bg-[#fcf9fa] text-muted border-line hover:text-ink"
                         }`}
                       >
-                        <span>{aura.emoji}</span>
+                        <SanctuaryGlyph
+                          name={aura.glyph}
+                          className="w-3.5 h-3.5"
+                          color={isSelected ? "#ffffff" : aura.color}
+                        />
                         <span>{aura.label}</span>
                         {count > 0 && (
                           <span className="opacity-75 tabular-nums">
@@ -3263,8 +5529,6 @@ export default function JournalPage() {
                   })}
                 </div>
               </div>
-
-
 
               <div className="flex items-center justify-between gap-2 pt-3 mt-3 border-t border-line/60">
                 <span className="text-[11px] font-bold text-muted">
@@ -3294,26 +5558,34 @@ export default function JournalPage() {
         </div>
       )}
 
-      {/* 3. SUPREME WRITING STUDIO COMPOSER */}
-
+      {/* 3.WRITING COMPOSER */}
 
       {isComposing ? (
         <div
           className={
             isZenMode
-              ? "fixed inset-0 z-[80] bg-background overflow-y-auto p-4 sm:p-8 md:p-10 animate-in fade-in duration-200"
+              ? "fixed inset-0 z-[80] bg-[var(--bg)] overflow-y-auto p-4 sm:p-8 md:p-10 animate-in fade-in duration-200"
               : ""
           }
         >
+          {isZenMode && (
+            <div className="max-w-[1040px] mx-auto mb-3">
+              <NetworkStatusBanner
+                isOnline={isOnline}
+                conflict={conflict}
+                syncError={syncError}
+                onKeepLocal={resolveKeepLocal}
+                onKeepServer={resolveKeepServer}
+              />
+            </div>
+          )}
           <form
             onSubmit={handleSave}
             className={`bg-white border border-[#d990a8]/60 rounded-3xl p-5 sm:p-8 shadow-[0_16px_48px_-16px_rgba(165,95,120,0.18)] mb-8 animate-in fade-in duration-200 ${
               isZenMode ? "max-w-[1040px] mx-auto" : ""
             }`}
           >
-
-            {/* Studio Header Bar with Fixed Music Engine + Custom MP3 Upload + Custom Pomodoro Timer */}
-
+            {/* Header Bar */}
 
             <div className="flex flex-wrap justify-between items-center gap-3 pb-4 mb-4 border-b border-line/80">
               <div className="flex items-center gap-3">
@@ -3327,20 +5599,12 @@ export default function JournalPage() {
                       : "New Sanctuary Reflection"}
                   </h3>
                   <p className="text-[11.5px] text-muted">
-                    Encrypted & autosaved locally on every keystroke
+                    Encrypted &amp; autosaved locally on every keystroke
                   </p>
                 </div>
               </div>
 
-              {/* Right Studio Controls: Ambient Sound + Custom MP3 Upload + Custom Pomodoro Timer + Date */}
-
-
               <div className="flex flex-wrap items-center gap-2">
-
-
-                {/* Hidden File Input for Custom MP3 Upload */}
-
-
                 <input
                   ref={mp3InputRef}
                   type="file"
@@ -3356,8 +5620,7 @@ export default function JournalPage() {
                   }}
                 />
 
-                {/* Fixed Ambient Soundscape + Play/Pause Toggle + Custom MP3 Bar */}
-
+                {/* Ambient Soundscape + Play/Pause Toggle + Custom MP3 Bar */}
 
                 <div className="inline-flex flex-wrap items-center gap-1.5 bg-[#fcf9fa] border border-line rounded-xl px-2.5 py-1 text-[11px] font-bold">
                   <Music
@@ -3376,12 +5639,12 @@ export default function JournalPage() {
                     className="bg-transparent border-0 outline-none text-[11px] font-bold text-ink cursor-pointer max-w-[155px] truncate"
                   >
                     <option value="off">Ambience: Off</option>
-                    <option value="rain">🌧️ Soft Rain</option>
-                    <option value="pink">🌊 Pink Noise</option>
-                    <option value="zen432">🧘‍♀️ 432Hz Zen Drone</option>
+                    <option value="rain">Soft Rain</option>
+                    <option value="pink">Pink Noise</option>
+                    <option value="zen432">432Hz Zen Drone</option>
                     {hasCustomAudio && (
                       <option value="custom">
-                        🎵 MP3: {customTrackName || "Custom Track"}
+                        MP3: {customTrackName || "Custom Track"}
                       </option>
                     )}
                   </select>
@@ -3436,15 +5699,14 @@ export default function JournalPage() {
                   )}
                 </div>
 
-                {/* Customizable Mindful Pomodoro Flow Timer */}
-
+                {/* Customizable Mindful Flow Timer */}
 
                 <div className="relative inline-flex items-center gap-1.5 bg-[#fcf9fa] border border-line rounded-xl px-2.5 py-1 text-[11px] font-bold tabular-nums">
                   <Clock className="w-3.5 h-3.5 text-[#d990a8]" />
                   <button
                     type="button"
                     onClick={() => setShowTimerConfig((p) => !p)}
-                    title="Click to customize Pomodoro timer duration"
+                    title="Click to customize flow timer duration"
                     className="text-ink hover:text-[#a55f78] underline decoration-dotted underline-offset-2 cursor-pointer font-extrabold"
                   >
                     {formatTimer(timerSeconds)}
@@ -3464,6 +5726,8 @@ export default function JournalPage() {
                   <button
                     type="button"
                     onClick={() => {
+                      timerEndTimeRef.current = null;
+                      timerCompletedLockRef.current = false;
                       setTimerRunning(false);
                       setTimerSeconds(customTimerMins * 60);
                     }}
@@ -3562,140 +5826,202 @@ export default function JournalPage() {
               </div>
             </div>
 
-            {/* Quick Templates Bar + "Browse All 54 Templates" Button + Deep Prompt Generator */}
+            {/* COLLAPSIBLE DROPDOWNS */}
 
+            {!isZenMode && (
+              <div className="space-y-2.5 mb-4">
 
-            <div className="mb-4 p-3 rounded-2xl bg-[#fcf9fa] border border-line flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-muted mr-1">
-                  Quick Templates:
-                </span>
-                {JOURNAL_TEMPLATES.slice(0, 5).map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => handleApplyTemplate(tpl)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-line hover:border-[#d990a8] text-[11px] font-bold text-ink hover:text-[#a55f78] transition-all cursor-pointer"
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setShowTemplateModal(true)}
-                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] text-[11px] font-extrabold hover:brightness-95 transition-all cursor-pointer"
+                {/* 1. Templates & Prompts Dropdown */}
+
+                <StudioDropdown
+                  title="Templates & Reflection Prompts"
+                  subtitle="54 guided frameworks & deep prompt shuffler"
+                  icon={BookMarked}
+                  isOpen={openComposerPanels.templates}
+                  onToggle={() =>
+                    setOpenComposerPanels((p) => ({
+                      ...p,
+                      templates: !p.templates,
+                    }))
+                  }
                 >
-                  <BookMarked className="w-3 h-3" />
-                  <span>All 54 Templates →</span>
-                </button>
-              </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {JOURNAL_TEMPLATES.slice(0, 5).map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => handleApplyTemplate(tpl)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-line hover:border-[#d990a8] text-[11px] font-bold text-ink hover:text-[#a55f78] transition-all cursor-pointer"
+                        >
+                          <SanctuaryGlyph
+                            name={tpl.glyph}
+                            className="w-3.5 h-3.5 text-[#a55f78]"
+                          />
+                          <span>{tpl.label}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setShowTemplateModal(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] text-[11px] font-extrabold hover:brightness-95 transition-all cursor-pointer"
+                      >
+                        <BookMarked className="w-3 h-3" />
+                        <span>All 54 Templates →</span>
+                      </button>
+                    </div>
 
-              <button
-                type="button"
-                onClick={handleInsertSoulPrompt}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-line hover:border-[#d990a8] text-[#a55f78] text-[11px] font-bold transition-all cursor-pointer"
-              >
-                <Wand2 className="w-3 h-3 text-[#d990a8]" />
-                <span>Shuffle Deep Prompt</span>
-              </button>
-            </div>
-
-            {/* Context Holistic Stamps: Mood Aura, Cycle Season, Weather & Energy */}
-
-
-            <div className="mb-4 p-3.5 rounded-2xl bg-[#fcf9fa] border border-line space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-muted w-24 shrink-0">
-                  Mood Aura:
-                </span>
-                {MOOD_AURAS.map((aura) => {
-                  const isSelected = activeMoodTag === aura.tag;
-                  return (
                     <button
-                      key={aura.id}
                       type="button"
-                      onClick={() => togglePrefixTag("mood", aura.tag)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
-                        isSelected
-                          ? "bg-[#a55f78] text-white border-[#a55f78]"
-                          : "bg-white text-muted border-line hover:text-ink"
-                      }`}
+                      onClick={handleInsertSoulPrompt}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-line hover:border-[#d990a8] text-[#a55f78] text-[11px] font-bold transition-all cursor-pointer"
                     >
-                      <span>{aura.emoji}</span>
-                      <span>{aura.label}</span>
+                      <Wand2 className="w-3 h-3 text-[#d990a8]" />
+                      <span>Shuffle Deep Prompt</span>
                     </button>
-                  );
-                })}
+                  </div>
+                </StudioDropdown>
+
+                {/* 2. Mood Aura, Cycle Season, Weather & Energy Dropdown */}
+
+                <StudioDropdown
+                  title="Mood Aura, Cycle Season & Context"
+                  subtitle="Tag emotional aura, inner season, weather & energy"
+                  badge={
+                    [
+                      MOOD_AURAS.find((a) => a.tag === activeMoodTag)?.label,
+                      CYCLE_SEASONS.find((s) => s.tag === activePhaseTag)
+                        ?.label,
+                      WEATHER_STAMPS.find((w) => w.tag === activeWeatherTag)
+                        ?.label,
+                      ENERGY_LEVELS.find((e) => e.tag === activeEnergyTag)
+                        ?.label,
+                    ]
+                      .filter(Boolean)
+                      .join(" • ") || undefined
+                  }
+                  icon={Sparkles}
+                  isOpen={openComposerPanels.context}
+                  onToggle={() =>
+                    setOpenComposerPanels((p) => ({
+                      ...p,
+                      context: !p.context,
+                    }))
+                  }
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-muted w-24 shrink-0">
+                        Mood Aura:
+                      </span>
+                      {MOOD_AURAS.map((aura) => {
+                        const isSelected = activeMoodTag === aura.tag;
+                        return (
+                          <button
+                            key={aura.id}
+                            type="button"
+                            onClick={() => togglePrefixTag("mood", aura.tag)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                              isSelected
+                                ? "bg-[#a55f78] text-white border-[#a55f78]"
+                                : "bg-white text-muted border-line hover:text-ink"
+                            }`}
+                          >
+                            <SanctuaryGlyph
+                              name={aura.glyph}
+                              className="w-3.5 h-3.5"
+                              color={isSelected ? "#ffffff" : aura.color}
+                            />
+                            <span>{aura.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/60">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-muted mr-1">
+                          Cycle Season:
+                        </span>
+                        {CYCLE_SEASONS.map((s) => {
+                          const isSelected = activePhaseTag === s.tag;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => togglePrefixTag("phase", s.tag)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                                isSelected
+                                  ? "bg-[#a55f78] text-white border-[#a55f78]"
+                                  : "bg-white text-muted border-line hover:text-ink"
+                              }`}
+                            >
+                              <SanctuaryGlyph
+                                name={s.glyph}
+                                className="w-3.5 h-3.5"
+                                color={isSelected ? "#ffffff" : "#a55f78"}
+                              />
+                              <span>{s.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {WEATHER_STAMPS.map((w) => {
+                          const isSelected = activeWeatherTag === w.tag;
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() => togglePrefixTag("weather", w.tag)}
+                              title={w.label}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                                isSelected
+                                  ? "bg-[#a55f78] text-white border-[#a55f78]"
+                                  : "bg-white text-muted border-line hover:text-ink"
+                              }`}
+                            >
+                              <SanctuaryGlyph
+                                name={w.glyph}
+                                className="w-3.5 h-3.5"
+                                color={isSelected ? "#ffffff" : "#a55f78"}
+                              />
+                              <span>{w.label}</span>
+                            </button>
+                          );
+                        })}
+
+                        {ENERGY_LEVELS.map((en) => {
+                          const isSelected = activeEnergyTag === en.tag;
+                          return (
+                            <button
+                              key={en.id}
+                              type="button"
+                              onClick={() => togglePrefixTag("energy", en.tag)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                                isSelected
+                                  ? "bg-[#a55f78] text-white border-[#a55f78]"
+                                  : "bg-white text-muted border-line hover:text-ink"
+                              }`}
+                            >
+                              <SanctuaryGlyph
+                                name={en.glyph}
+                                className="w-3.5 h-3.5"
+                                color={isSelected ? "#ffffff" : "#a55f78"}
+                              />
+                              <span>{en.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </StudioDropdown>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/60">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-muted mr-1">
-                    Cycle Season:
-                  </span>
-                  {CYCLE_SEASONS.map((s) => {
-                    const isSelected = activePhaseTag === s.tag;
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => togglePrefixTag("phase", s.tag)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-[#a55f78] text-white border-[#a55f78]"
-                            : "bg-white text-muted border-line hover:text-ink"
-                        }`}
-                      >
-                        <span>{s.emoji}</span>
-                        <span>{s.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {WEATHER_STAMPS.map((w) => {
-                    const isSelected = activeWeatherTag === w.tag;
-                    return (
-                      <button
-                        key={w.id}
-                        type="button"
-                        onClick={() => togglePrefixTag("weather", w.tag)}
-                        title={w.label}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-[#a55f78] text-white border-[#a55f78]"
-                            : "bg-white text-muted border-line hover:text-ink"
-                        }`}
-                      >
-                        {w.emoji} {w.label}
-                      </button>
-                    );
-                  })}
-
-                  {ENERGY_LEVELS.map((en) => {
-                    const isSelected = activeEnergyTag === en.tag;
-                    return (
-                      <button
-                        key={en.id}
-                        type="button"
-                        onClick={() => togglePrefixTag("energy", en.tag)}
-                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-[#a55f78] text-white border-[#a55f78]"
-                            : "bg-white text-muted border-line hover:text-ink"
-                        }`}
-                      >
-                        {en.emoji} {en.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            )}
 
             {/* Editorial Title Input */}
-
 
             <div className="mb-4">
               <input
@@ -3704,20 +6030,23 @@ export default function JournalPage() {
                 placeholder="Give your reflection an expressive title..."
                 value={title}
                 onChange={(e) => {
-                  setTitle(e.target.value);
+                  const nextTitle = e.target.value;
+                  setTitle(nextTitle);
                   triggerAutosave(
-                    generatePayload(e.target.value, content, tags),
+                    generatePayload(nextTitle, content, tags),
                     false,
                   );
+                }}
+                style={{
+                  fontFamily: resolveFontCss(fontFamilyId, customFontName),
                 }}
                 className="w-full px-4 py-3.5 bg-[#fcf9fa] border border-line rounded-2xl text-[18px] sm:text-[21px] font-extrabold text-ink placeholder:text-muted/55 outline-none focus:bg-white focus:border-[#d990a8] transition-colors tracking-tight"
               />
             </div>
 
-            {/*Stationery Rich Text Editor */}
+            {/* Stationery Rich Text Editor */}
 
-
-            <div className="mb-5">
+            <div className="mb-4">
               <RichTextEditor
                 value={content}
                 editorSyncKey={editorSyncKey}
@@ -3725,94 +6054,116 @@ export default function JournalPage() {
                   setContent(html);
                   triggerAutosave(generatePayload(title, html, tags), false);
                 }}
-                placeholder="Begin writing freely... Choose from 6 paper canvases above, browse 54 templates, or tap Dictate to speak your thoughts."
+                placeholder="Begin writing freely... Your font, paper canvas, and text formatting sync across all your devices."
                 paperStyle={paperStyle}
-                onPaperStyleChange={setPaperStyle}
+                onPaperStyleChange={(p) =>
+                  updateStylePreference({ paperStyle: p })
+                }
                 fontFamilyId={fontFamilyId}
-                onFontFamilyChange={setFontFamilyId}
+                onFontFamilyChange={(id) =>
+                  updateStylePreference({ fontFamilyId: id })
+                }
+                customFontName={customFontName}
+                onCustomFontNameChange={(name) =>
+                  updateStylePreference({ customFontName: name })
+                }
+                fontSizePx={fontSizePx}
+                onFontSizePxChange={(size) =>
+                  updateStylePreference({ fontSizePx: size })
+                }
+                lineSpacing={lineSpacing}
+                onLineSpacingChange={(sp) =>
+                  updateStylePreference({ lineSpacing: sp })
+                }
+                marginWidth={marginWidth}
+                onMarginWidthChange={(m) =>
+                  updateStylePreference({ marginWidth: m })
+                }
+                wordGoal={wordGoal}
+                onWordGoalChange={(g) => updateStylePreference({ wordGoal: g })}
                 isZenMode={isZenMode}
                 onToggleZenMode={() => setIsZenMode((p) => !p)}
                 onOpenTemplateModal={() => setShowTemplateModal(true)}
               />
             </div>
 
-            {/* Refined Tag Studio */}
+            {/* 3. Collection Tags Dropdown */}
 
+            {!isZenMode && (
+              <div className="mb-5">
+                <StudioDropdown
+                  title="Collection Tags"
+                  subtitle="Organize with #tags (press Enter to add)"
+                  badge={
+                    tags.filter((t) => !isInternalTag(t)).length > 0
+                      ? `${tags.filter((t) => !isInternalTag(t)).length} tags`
+                      : undefined
+                  }
+                  icon={Tag}
+                  isOpen={openComposerPanels.tags}
+                  onToggle={() =>
+                    setOpenComposerPanels((p) => ({ ...p, tags: !p.tags }))
+                  }
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SUGGESTED_JOURNAL_TAGS.map((preset) => {
+                        const active = tags.includes(preset);
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              active
+                                ? handleRemoveTag(preset)
+                                : addTagValue(preset)
+                            }
+                            className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border transition-all cursor-pointer ${
+                              active
+                                ? "bg-[#a55f78] text-white border-[#a55f78]"
+                                : "bg-white text-muted border-line hover:border-[#d990a8] hover:text-[#a55f78]"
+                            }`}
+                          >
+                            +{preset}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-            <div className="mb-6 p-4 rounded-2xl bg-[#fcf9fa] border border-line">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-[#a55f78]" />
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-muted">
-                    Collection Tags (Press Enter to add)
-                  </label>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {SUGGESTED_JOURNAL_TAGS.map((preset) => {
-                    const active = tags.includes(preset);
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() =>
-                          active ? handleRemoveTag(preset) : addTagValue(preset)
-                        }
-                        className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border transition-all cursor-pointer ${
-                          active
-                            ? "bg-[#a55f78] text-white border-[#a55f78]"
-                            : "bg-white text-muted border-line hover:border-[#d990a8] hover:text-[#a55f78]"
-                        }`}
-                      >
-                        +{preset}
-                      </button>
-                    );
-                  })}
-                </div>
+                    {tags.filter((t) => !isInternalTag(t)).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {tags
+                          .filter((t) => !isInternalTag(t))
+                          .map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-flex items-center gap-1.5 text-[11px] bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] px-3 py-1 rounded-full font-bold"
+                            >
+                              #{tag}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveTag(tag)}
+                                className="text-[#a55f78] hover:text-red-500 transition-colors cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      placeholder="Add custom tag (e.g., healing, therapy, poetry)..."
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={handleAddTag}
+                      className="w-full p-2.5 border border-line rounded-xl text-[12px] bg-white outline-none focus:border-[#d990a8] transition-colors"
+                    />
+                  </div>
+                </StudioDropdown>
               </div>
-
-              {tags.filter(
-                (t) =>
-                  !t.startsWith("mood:") &&
-                  !t.startsWith("weather:") &&
-                  !t.startsWith("phase:") &&
-                  !t.startsWith("energy:"),
-              ).length > 0 && (
-                <div className="flex flex-wrap gap-2 mb-3">
-                  {tags
-                    .filter(
-                      (t) =>
-                        !t.startsWith("mood:") &&
-                        !t.startsWith("weather:") &&
-                        !t.startsWith("phase:") &&
-                        !t.startsWith("energy:"),
-                    )
-                    .map((tag) => (
-                      <span
-                        key={tag}
-                        className="inline-flex items-center gap-1.5 text-[11px] bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] px-3 py-1 rounded-full font-bold"
-                      >
-                        #{tag}
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTag(tag)}
-                          className="text-[#a55f78] hover:text-red-500 transition-colors cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                </div>
-              )}
-
-              <input
-                type="text"
-                placeholder="Add custom tag (e.g., healing, therapy, poetry)..."
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={handleAddTag}
-                className="w-full p-2.5 border border-line rounded-xl text-[12px] bg-white outline-none focus:border-[#d990a8] transition-colors"
-              />
-            </div>
+            )}
 
             <div className="flex flex-col sm:flex-row gap-3">
               <button
@@ -3824,11 +6175,16 @@ export default function JournalPage() {
               </button>
               <button
                 type="submit"
-                className="sm:flex-[2.4] flex items-center justify-center gap-2 py-3.5 bg-[#d990a8] text-white font-bold text-[13.5px] rounded-xl hover:brightness-95 transition-all shadow-[0_6px_20px_-6px_rgba(217,144,168,0.65)] active:scale-[0.99] cursor-pointer"
+                disabled={isSaving}
+                className="sm:flex-[2.4] flex items-center justify-center gap-2 py-3.5 bg-[#d990a8] text-white font-bold text-[13.5px] rounded-xl hover:brightness-95 transition-all shadow-[0_6px_20px_-6px_rgba(217,144,168,0.65)] active:scale-[0.99] cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 <span>
-                  {editingId ? "Update Journal Entry" : "Save to Sanctuary"}
+                  {isSaving
+                    ? "Saving..."
+                    : editingId
+                      ? "Update Journal Entry"
+                      : "Save to Sanctuary"}
                 </span>
               </button>
             </div>
@@ -3837,7 +6193,6 @@ export default function JournalPage() {
       ) : (
         <>
           {/* 4. ARCHIVE COMMAND BAR */}
-
 
           <div className="bg-white border border-line rounded-2xl p-4 shadow-soft mb-6 space-y-3.5">
             <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
@@ -3860,7 +6215,6 @@ export default function JournalPage() {
                   </button>
                 )}
               </div>
-
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -3899,7 +6253,6 @@ export default function JournalPage() {
                   </select>
                 </div>
 
-
                 {availableMonths.length > 0 && (
                   <div className="flex items-center gap-1.5 bg-[#fcf9fa] border border-line rounded-xl px-3 py-2 text-[12px] font-bold text-ink">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[#a55f78]" />
@@ -3918,8 +6271,6 @@ export default function JournalPage() {
                     </select>
                   </div>
                 )}
-
-
 
                 <div className="flex items-center gap-1.5 bg-[#fcf9fa] border border-line rounded-xl px-3 py-2 text-[12px] font-bold text-ink">
                   <ArrowUpDown className="w-3.5 h-3.5 text-[#a55f78]" />
@@ -4019,7 +6370,6 @@ export default function JournalPage() {
 
           {/* 5. JOURNAL ARCHIVE COLLECTION */}
 
-
           {loading ? (
             <div className="space-y-4">
               {[1, 2, 3].map((n) => (
@@ -4041,9 +6391,8 @@ export default function JournalPage() {
                       : "space-y-4"
               }
             >
-
               {processedNotes.map((note) => {
-                const parsedDate = parseISO(note.entry_date);
+                const parsedDate = safeParseDate(note.entry_date);
                 const isExpanded = Boolean(expandedNoteIds[note.id]);
                 const words = getWordCount(note.content || "");
                 const readMins = getReadingTimeMinutes(words);
@@ -4069,15 +6418,20 @@ export default function JournalPage() {
                 const phaseObj = CYCLE_SEASONS.find((p) => p.tag === phaseTag);
 
                 const displayTags = Array.isArray(note.tags)
-                  ? note.tags.filter(
-                      (t: string) =>
-                        !t.startsWith("mood:") &&
-                        !t.startsWith("weather:") &&
-                        !t.startsWith("phase:") &&
-                        !t.startsWith("energy:"),
-                    )
-
+                  ? note.tags.filter((t: string) => !isInternalTag(t))
                   : [];
+                const noteStyle = extractStyleFromTags(
+                  note.tags,
+                  DEFAULT_STYLE_PREFS,
+                );
+                const noteFontCss = resolveFontCss(
+                  noteStyle.fontFamilyId,
+                  noteStyle.customFontName,
+                );
+                const noteFontSizePx = resolveFontSizePx(
+                  noteStyle.fontFamilyId,
+                  16,
+                );
 
                 if (viewMode === "compact") {
                   return (
@@ -4113,16 +6467,32 @@ export default function JournalPage() {
                         <span className="text-[11.5px] font-bold text-[#a55f78] tabular-nums shrink-0 w-24">
                           {format(parsedDate, "MMM dd, yyyy")}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setReadingNote(note)}
+                        <a
+                          href={`/journal?entry=${encodeURIComponent(note.id)}`}
+                          onClick={(e) => {
+                            if (
+                              e.metaKey ||
+                              e.ctrlKey ||
+                              e.shiftKey ||
+                              e.altKey
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            openReader(note);
+                          }}
                           className="text-[14px] font-bold text-ink hover:text-[#a55f78] truncate text-left cursor-pointer"
                         >
-                          {note.title}
-                        </button>
+                          {note.title || "Untitled Reflection"}
+                        </a>
                         {moodObj && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fcf9fa] border border-line text-muted shrink-0">
-                            {moodObj.emoji} {moodObj.label}
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fcf9fa] border border-line text-muted shrink-0">
+                            <SanctuaryGlyph
+                              name={moodObj.glyph}
+                              className="w-3 h-3"
+                              color={moodObj.color}
+                            />
+                            <span>{moodObj.label}</span>
                           </span>
                         )}
                       </div>
@@ -4133,7 +6503,7 @@ export default function JournalPage() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setReadingNote(note)}
+                          onClick={() => openReader(note)}
                           className="px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
                         >
                           Read
@@ -4169,7 +6539,6 @@ export default function JournalPage() {
                             </span>
                           </div>
 
-
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {isPinned && (
@@ -4177,13 +6546,24 @@ export default function JournalPage() {
                                   Pinned
                                 </span>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => setReadingNote(note)}
+                              <a
+                                href={`/journal?entry=${encodeURIComponent(note.id)}`}
+                                onClick={(e) => {
+                                  if (
+                                    e.metaKey ||
+                                    e.ctrlKey ||
+                                    e.shiftKey ||
+                                    e.altKey
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  openReader(note);
+                                }}
                                 className="text-[16px] sm:text-[17px] font-extrabold text-ink hover:text-[#a55f78] tracking-tight truncate text-left cursor-pointer transition-colors"
                               >
-                                {note.title}
-                              </button>
+                                {note.title || "Untitled Reflection"}
+                              </a>
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted font-medium mt-0.5 tabular-nums">
@@ -4196,24 +6576,35 @@ export default function JournalPage() {
                               <span>~{readMins} min read</span>
                             </div>
 
-
                             {(moodObj || weatherObj || phaseObj) && (
                               <div className="flex flex-wrap items-center gap-1.5 mt-2">
                                 {moodObj && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fcf9fa] border border-line text-muted">
-                                    <span>{moodObj.emoji}</span>
+                                    <SanctuaryGlyph
+                                      name={moodObj.glyph}
+                                      className="w-3 h-3"
+                                      color={moodObj.color}
+                                    />
                                     <span>{moodObj.label}</span>
                                   </span>
                                 )}
                                 {phaseObj && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fcf9fa] border border-line text-muted">
-                                    <span>{phaseObj.emoji}</span>
+                                    <SanctuaryGlyph
+                                      name={phaseObj.glyph}
+                                      className="w-3 h-3"
+                                      color="#a55f78"
+                                    />
                                     <span>{phaseObj.label}</span>
                                   </span>
                                 )}
                                 {weatherObj && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fcf9fa] border border-line text-muted">
-                                    <span>{weatherObj.emoji}</span>
+                                    <SanctuaryGlyph
+                                      name={weatherObj.glyph}
+                                      className="w-3 h-3"
+                                      color="#a55f78"
+                                    />
                                     <span>{weatherObj.label}</span>
                                   </span>
                                 )}
@@ -4221,7 +6612,6 @@ export default function JournalPage() {
                             )}
                           </div>
                         </div>
-
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -4249,11 +6639,10 @@ export default function JournalPage() {
                                 isStarred ? "fill-[#d990a8] text-[#d990a8]" : ""
                               }`}
                             />
-
                           </button>
                           <button
                             type="button"
-                            onClick={() => setReadingNote(note)}
+                            onClick={() => openReader(note)}
                             title="Open in Sanctuary Reader"
                             className="p-2 rounded-lg bg-[#fcf9fa] border border-line text-muted hover:text-ink transition-colors cursor-pointer"
                           >
@@ -4278,10 +6667,14 @@ export default function JournalPage() {
                         </div>
                       </div>
 
-
                       <div
                         dangerouslySetInnerHTML={{ __html: note.content }}
-                        className={`text-[14px] text-muted leading-relaxed mb-3 [&_a]:text-[#d990a8] [&_a]:underline [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5 [&_blockquote]:border-l-3 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-3 [&_blockquote]:italic ${
+                        style={{
+                          fontFamily: noteFontCss,
+                          fontSize: `${noteFontSizePx}px`,
+                          lineHeight: noteStyle.lineSpacing,
+                        }}
+                        className={`text-ink/90 mb-3 overflow-hidden break-words [&_hr]:my-3 [&_hr]:border-line [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_a]:text-[#d990a8] [&_a]:underline [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5 [&_blockquote]:border-l-3 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-3 [&_blockquote]:italic ${
                           !isExpanded ? "line-clamp-3" : ""
                         }`}
                       />
@@ -4303,7 +6696,7 @@ export default function JournalPage() {
                           <span className="text-muted text-xs">•</span>
                           <button
                             type="button"
-                            onClick={() => setReadingNote(note)}
+                            onClick={() => openReader(note)}
                             className="text-[12px] font-bold text-muted hover:text-ink cursor-pointer"
                           >
                             Open Sanctuary Reader →
@@ -4311,7 +6704,6 @@ export default function JournalPage() {
                         </div>
                       )}
                     </div>
-
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line/60">
                       <div className="flex flex-wrap gap-1.5">
@@ -4360,11 +6752,7 @@ export default function JournalPage() {
                 );
               })}
             </div>
-
-
           ) : (
-
-
             <div className="text-center py-16 px-6 bg-white border border-line rounded-3xl shadow-soft">
               <div className="w-12 h-12 rounded-2xl bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] flex items-center justify-center mx-auto mb-3">
                 <BookOpen className="w-5 h-5" />
@@ -4417,9 +6805,7 @@ export default function JournalPage() {
         </>
       )}
 
-
-      {/* 6. 54-TEMPLATE LIBRARY MODAL */}
-
+      {/* 6.TEMPLATE LIBRARY MODAL */}
 
       {showTemplateModal && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 sm:p-6">
@@ -4451,7 +6837,6 @@ export default function JournalPage() {
               </button>
             </div>
 
-
             <div className="px-5 sm:px-6 py-3.5 bg-[#fcf9fa] border-b border-line space-y-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -4463,7 +6848,6 @@ export default function JournalPage() {
                   className="w-full pl-10 pr-4 py-2 bg-white border border-line rounded-xl text-[12.5px] text-ink outline-none focus:border-[#d990a8]"
                 />
               </div>
-
 
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {(
@@ -4493,7 +6877,6 @@ export default function JournalPage() {
               </div>
             </div>
 
-
             <div className="p-5 sm:p-6 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {filteredTemplates.map((tpl) => (
                 <button
@@ -4503,9 +6886,13 @@ export default function JournalPage() {
                   className="text-left p-4 rounded-2xl bg-[#fcf9fa] border border-line hover:border-[#d990a8] hover:bg-white transition-all flex flex-col justify-between group cursor-pointer"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#a55f78]">
-                        {tpl.category}
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#a55f78]">
+                        <SanctuaryGlyph
+                          name={tpl.glyph}
+                          className="w-3.5 h-3.5 text-[#a55f78]"
+                        />
+                        <span>{tpl.category}</span>
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2]">
                         #{tpl.tag}
@@ -4529,13 +6916,12 @@ export default function JournalPage() {
         </div>
       )}
 
-      {/* 7.BOOK-STYLE SANCTUARY READER MODAL */}
-
-
+      {/* 7.SANCTUARY READER MODAL */}
+      
       {readingNote && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 sm:p-6">
           <div
-            onClick={() => setReadingNote(null)}
+            onClick={() => closeReader()}
             className="absolute inset-0 bg-ink/40 backdrop-blur-xs animate-in fade-in duration-200"
           />
           <div className="relative bg-white border border-line rounded-3xl max-w-[760px] w-full max-h-[86vh] overflow-y-auto p-6 sm:p-10 shadow-2xl animate-in zoom-in-95 duration-200 text-ink">
@@ -4545,7 +6931,7 @@ export default function JournalPage() {
                   <Sparkles className="w-3.5 h-3.5 text-[#d990a8]" />
                   <span>
                     {format(
-                      parseISO(readingNote.entry_date),
+                      safeParseDate(readingNote.entry_date),
                       "EEEE, MMMM d, yyyy",
                     )}
                   </span>
@@ -4559,39 +6945,109 @@ export default function JournalPage() {
                   </span>
                 </div>
                 <h2 className="text-[22px] sm:text-[26px] font-extrabold text-ink tracking-tight">
-                  {readingNote.title}
+                  {readingNote.title || "Untitled Reflection"}
                 </h2>
+
+                {(() => {
+                  const rTags = Array.isArray(readingNote.tags)
+                    ? readingNote.tags
+                    : [];
+                  const rMood = MOOD_AURAS.find((m) => rTags.includes(m.tag));
+                  const rPhase = CYCLE_SEASONS.find((p) =>
+                    rTags.includes(p.tag),
+                  );
+                  const rWeather = WEATHER_STAMPS.find((w) =>
+                    rTags.includes(w.tag),
+                  );
+                  const rEnergy = ENERGY_LEVELS.find((en) =>
+                    rTags.includes(en.tag),
+                  );
+                  if (!rMood && !rPhase && !rWeather && !rEnergy) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                      {rMood && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                          <SanctuaryGlyph
+                            name={rMood.glyph}
+                            className="w-3.5 h-3.5"
+                            color={rMood.color}
+                          />
+                          <span>{rMood.label}</span>
+                        </span>
+                      )}
+                      {rPhase && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                          <SanctuaryGlyph
+                            name={rPhase.glyph}
+                            className="w-3.5 h-3.5"
+                            color="#a55f78"
+                          />
+                          <span>{rPhase.label}</span>
+                        </span>
+                      )}
+                      {rWeather && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                          <SanctuaryGlyph
+                            name={rWeather.glyph}
+                            className="w-3.5 h-3.5"
+                            color="#a55f78"
+                          />
+                          <span>{rWeather.label}</span>
+                        </span>
+                      )}
+                      {rEnergy && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                          <SanctuaryGlyph
+                            name={rEnergy.glyph}
+                            className="w-3.5 h-3.5"
+                            color="#a55f78"
+                          />
+                          <span>{rEnergy.label}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <button
                 type="button"
-                onClick={() => setReadingNote(null)}
+                onClick={() => closeReader()}
                 className="w-9 h-9 rounded-full bg-[#fcf9fa] border border-line flex items-center justify-center text-muted hover:text-ink cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div
-              dangerouslySetInnerHTML={{ __html: readingNote.content }}
-              style={{
-                fontFamily: "'Georgia', 'Cambria', serif",
-                fontSize: "18px",
-                lineHeight: "1.85",
-              }}
-              className="text-ink space-y-4 mb-8 [&_h2]:text-[22px] [&_h2]:font-bold [&_h3]:text-[18px] [&_h3]:font-bold [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6 [&_a]:text-[#d990a8] [&_a]:underline"
-            />
+            {(() => {
+              const readerPrefs = extractStyleFromTags(
+                readingNote.tags,
+                DEFAULT_STYLE_PREFS,
+              );
+              const readerFontSizePx = resolveFontSizePx(
+                readerPrefs.fontFamilyId,
+                readerPrefs.fontSizePx,
+              );
+              return (
+                <div
+                  dangerouslySetInnerHTML={{ __html: readingNote.content }}
+                  style={{
+                    fontFamily: resolveFontCss(
+                      readerPrefs.fontFamilyId,
+                      readerPrefs.customFontName,
+                    ),
+                    fontSize: `${readerFontSizePx}px`,
+                    lineHeight: readerPrefs.lineSpacing,
+                  }}
+                  className="text-ink space-y-4 mb-8 overflow-hidden break-words [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_h2]:text-[24px] [&_h2]:font-bold [&_h3]:text-[20px] [&_h3]:font-bold [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6 [&_a]:text-[#d990a8] [&_a]:underline"
+                />
+              );
+            })()}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-line">
               <div className="flex flex-wrap gap-1.5">
                 {(readingNote.tags || [])
-                  .filter(
-                    (t: string) =>
-                      !t.startsWith("mood:") &&
-                      !t.startsWith("weather:") &&
-                      !t.startsWith("phase:") &&
-                      !t.startsWith("energy:"),
-                  )
+                  .filter((t: string) => !isInternalTag(t))
                   .map((tag: string) => (
                     <span
                       key={tag}
@@ -4601,7 +7057,6 @@ export default function JournalPage() {
                     </span>
                   ))}
               </div>
-
 
               <div className="flex items-center gap-2">
                 <button
@@ -4625,7 +7080,6 @@ export default function JournalPage() {
                   onClick={() => openEditor(readingNote)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d990a8] text-white text-[12px] font-bold hover:brightness-95 cursor-pointer"
                 >
-
                   <PenLine className="w-3.5 h-3.5" />
                   <span>Edit in Studio</span>
                 </button>

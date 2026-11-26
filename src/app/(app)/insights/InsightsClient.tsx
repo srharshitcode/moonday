@@ -1,4 +1,3 @@
-
 import { connection } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { format, differenceInDays, parseISO, addDays } from "date-fns";
@@ -35,6 +34,7 @@ export default async function InsightsPage() {
   let currentStart: Date | null = null;
 
   allLogs.forEach((log) => {
+
     // 1. Anchor the start date
 
     if (log.is_period_start) {
@@ -44,6 +44,7 @@ export default async function InsightsPage() {
 
     if (log.is_period_end && currentStart) {
       const end = parseISO(log.log_date);
+
       // Add 1 to make it inclusive (e.g. starting and ending on the same day = 1 day of bleeding)
 
       const length = differenceInDays(end, currentStart) + 1;
@@ -53,7 +54,9 @@ export default async function InsightsPage() {
       if (length > 0 && length <= 20) {
         periodLengths.push(length);
       }
-      currentStart = null; // Reset the anchor
+      currentStart = null; 
+
+      // Reset the anchor
 
     }
   });
@@ -64,9 +67,6 @@ export default async function InsightsPage() {
           periodLengths.reduce((a, b) => a + b, 0) / periodLengths.length,
         )
       : "—";
-  // ------------------------------------------------------------
-
-  // Calculate average cycle lengths
 
   let cycleLengths: number[] = [];
   if (periodStarts.length >= 2) {
@@ -93,6 +93,7 @@ export default async function InsightsPage() {
     sortedCycles.length > 0 ? sortedCycles[sortedCycles.length - 1] : "—";
 
   // Current cycle progress
+
   const latestStart =
     periodStarts.length > 0 ? periodStarts[periodStarts.length - 1] : null;
   const currentCycleDay = latestStart
@@ -133,8 +134,6 @@ export default async function InsightsPage() {
       </div>
 
 
-
-
       <div className="grid grid-cols-2 md:grid-cols-4 gap-[14px] mb-[18px]">
         <div className="p-[18px] bg-[#fff8fa] rounded-[15px] border border-[#fbeaf0]">
           <div className="text-[11px] text-muted font-bold uppercase tracking-wider">
@@ -169,8 +168,6 @@ export default async function InsightsPage() {
           </strong>
         </div>
       </div>
-
-
 
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-[18px] mb-[27px]">

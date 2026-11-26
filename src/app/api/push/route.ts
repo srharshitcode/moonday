@@ -11,9 +11,9 @@ interface ScheduledPushItem {
   title: string;
   body: string;
   type: "once" | "daily" | "interval";
-  fireAt?: number;       // Exact timestamp (ms) for countdown timers
-  timeHHMM?: string;     // "HH:mm" for daily alarms, cycle alerts & supplements
-  intervalMins?: number; // For repeating water nudges
+  fireAt?: number;       
+  timeHHMM?: string;     
+  intervalMins?: number; 
   nextIntervalAt?: number;
 }
 

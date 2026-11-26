@@ -37,7 +37,7 @@ import {
   LayoutGrid,
   Rows3,
 } from "lucide-react";
-
+import { getLocalDraft } from "@/utils/offlineSync";
 type CareCategory =
   | "Symptom Care"
   | "Emotional & Mental"
@@ -67,7 +67,7 @@ type CompactCareSeed = [
 ];
 
 // ============================================================================
-// 1. ALL CORE SYMPTOMS FROM LOGCLIENT 
+// 1. ALL CORE SYMPTOMS FROM LOGCLIENT
 // ============================================================================
 
 const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
@@ -182,7 +182,7 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
     "Drink 500 ml of water with electrolytes, lower your screen brightness, and massage your temples with a cool cloth or a drop of peppermint oil.",
     "Electrolyte Water • Vitamin B2 (Riboflavin) • Magnesium",
   ],
-  
+
   Migraine: [
     Moon,
     "Dark Room Sensory Retreat & Cooling",
@@ -280,7 +280,6 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
   ],
 
   Nausea: [
-
     Coffee,
     "Stomach Settling & Ginger Care",
     "Hormone surges or Moonday prostaglandins can irritate the vagus nerve connected to your stomach, causing queasiness.",
@@ -455,7 +454,7 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
     "Slow down liquid intake 2 hours before bed, use breathable cotton sheets, and do slow nasal breaths if you wake up.",
     "Breathable Cotton Bedding • Glycine or Chamomile",
   ],
-  
+
   "Vivid dreams": [
     Wind,
     "Luteal REM-Sleep Grounding",
@@ -535,7 +534,7 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
     "Use MoonDay's warm eye-comfort light theme or dark mode, turn off harsh overhead fluorescent lights, and rest your eyes with a cool cloth.",
     "Warm Low Lamps • 20-20-20 Eye Breaks • Magnesium",
   ],
-  
+
   "Sensitivity to sound": [
     Wind,
     "Noise Buffering & Nervous System Quiet",
@@ -870,7 +869,7 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
     "Prop your head and shoulders up on extra pillows, sip warm water with honey, and keep a humidifier or bowl of water near your bed.",
     "Warm Water + Honey • Elevated Pillows • Humidified Air",
   ],
-  
+
   Congestion: [
     Flame,
     "Sinus Warmth & Steam Relief",
@@ -897,7 +896,7 @@ const SYMPTOM_SEEDS: Record<string, CompactCareSeed> = {
 };
 
 // ============================================================================
-// 2. ALL CORE MOODS FROM LOGCLIENT 
+// 2. ALL CORE MOODS FROM LOGCLIENT
 // ============================================================================
 
 const MOOD_SEEDS: Record<string, CompactCareSeed> = {
@@ -1044,7 +1043,7 @@ const MOOD_SEEDS: Record<string, CompactCareSeed> = {
     "Send a simple voice note to a trusted friend, or take a warm bath with a hot drink (physical warmth actually soothes social loneliness in the brain!).",
     "Warm Bath or Tea • Low-Pressure Voice Note • Cozy Blanket",
   ],
-  
+
   Overwhelmed: [
     Wind,
     "One-Thing Triage & Deep Exhale",
@@ -1108,7 +1107,7 @@ const MOOD_SEEDS: Record<string, CompactCareSeed> = {
     "Open your Journal Studio and write down one goal or ritual you are excited to build this month.",
     "Journal Goal Setting • Fresh Follicular Planning",
   ],
-  
+
   Motivated: [
     CheckSquare,
     "Using Your Peak Focus Window",
@@ -1307,7 +1306,7 @@ const MOOD_SEEDS: Record<string, CompactCareSeed> = {
     "Leave the dishes and chores for tomorrow, get into pajamas early, and aim for 8–9 hours in bed tonight.",
     "Leave Chores for Tomorrow • Early Pajamas & Bedtime",
   ],
-  
+
   Guilty: [
     Heart,
     "Letting Go of Productivity Guilt",
@@ -1387,11 +1386,10 @@ const MOOD_SEEDS: Record<string, CompactCareSeed> = {
     "Look through favorite photos or write about a cherished memory in your journal while sipping a warm drink.",
     "Memory Capsule Journal • Warm Cup of Tea",
   ],
-
 };
 
 // ============================================================================
-// 3. FLOW & DISCHARGE & CRAVINGS CORE SEEDS 
+// 3. FLOW & DISCHARGE & CRAVINGS CORE SEEDS
 // ============================================================================
 
 const FLOW_SEEDS: Record<string, CompactCareSeed> = {
@@ -1444,7 +1442,6 @@ const FLOW_SEEDS: Record<string, CompactCareSeed> = {
   ],
 };
 
-
 const DISCHARGE_SEEDS: Record<string, CompactCareSeed> = {
   "No discharge": [
     Sun,
@@ -1453,7 +1450,7 @@ const DISCHARGE_SEEDS: Record<string, CompactCareSeed> = {
     "Dry days are a completely normal part of your cycle—simply wear breathable 100% cotton underwear and stay hydrated.",
     "100% Cotton Underwear • Daily Water • Healthy Fats",
   ],
-  
+
   Creamy: [
     Droplet,
     "Healthy Progesterone Lotion-Like Fluid",
@@ -1493,7 +1490,7 @@ const DISCHARGE_SEEDS: Record<string, CompactCareSeed> = {
     "This is the #1 natural sign that your body is gearing up to ovulate within the next 24–48 hours!",
     "Peak Fertility Window • Extra Electrolyte Water",
   ],
-  
+
   Spotting: [
     Droplet,
     "Pink or Brown-Tinged Cycle Transition",
@@ -1951,7 +1948,7 @@ const CRAVING_SEEDS: Record<string, CompactCareSeed> = {
     "Eat a quick protein snack first (like a handful of nuts or yogurt), then enjoy your candy so your blood sugar doesn't rollercoaster.",
     "Have a Protein Bite First • Prevent Long Meal Gaps",
   ],
-  
+
   Noodles: [
     Flame,
     "Warm Brothy Noodle Comfort",
@@ -1970,7 +1967,7 @@ const CRAVING_SEEDS: Record<string, CompactCareSeed> = {
 };
 
 // ============================================================================
-// 4.EXTENDED PROTOCOLS 
+// 4.EXTENDED PROTOCOLS
 // ============================================================================
 
 const CLINICAL_DOMAINS: Array<{
@@ -2561,8 +2558,6 @@ const CLINICAL_DOMAINS: Array<{
   },
 ];
 
-
-
 function buildAll685Protocols(): {
   symptomMap: Record<string, CareReminder>;
   moodMap: Record<string, CareReminder>;
@@ -2594,7 +2589,6 @@ function buildAll685Protocols(): {
     masterLibrary.push(item);
   });
 
-
   Object.entries(MOOD_SEEDS).forEach(([key, seed], idx) => {
     const item: CareReminder = {
       id: `core-mood-${key}`,
@@ -2610,7 +2604,6 @@ function buildAll685Protocols(): {
     moodMap[key] = item;
     masterLibrary.push(item);
   });
-
 
   Object.entries(CRAVING_SEEDS).forEach(([key, seed], idx) => {
     const item: CareReminder = {
@@ -2628,7 +2621,6 @@ function buildAll685Protocols(): {
     masterLibrary.push(item);
   });
 
-
   Object.entries(DISCHARGE_SEEDS).forEach(([key, seed], idx) => {
     const item: CareReminder = {
       id: `core-disc-${key}`,
@@ -2644,8 +2636,6 @@ function buildAll685Protocols(): {
     dischargeMap[key] = item;
     masterLibrary.push(item);
   });
-
-
 
   Object.entries(FLOW_SEEDS).forEach(([key, seed], idx) => {
     const item: CareReminder = {
@@ -2663,11 +2653,7 @@ function buildAll685Protocols(): {
     masterLibrary.push(item);
   });
 
-
-  
-  // Add Accessible Everyday Care Guides 
-
-
+  // Add Accessible Everyday Care Guides
 
   CLINICAL_DOMAINS.forEach((dom) => {
     dom.conditions.forEach((condName, idx) => {
@@ -2698,10 +2684,52 @@ function buildAll685Protocols(): {
 
 const PROTOCOL_DB = buildAll685Protocols();
 
+function stripHtmlToPlainText(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "";
+  return value
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, " ")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\u200B/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const SYMPTOM_LOOKUP = new Map<string, CareReminder>(
+  Object.entries(PROTOCOL_DB.symptomMap).map(([k, v]) => [k.toLowerCase(), v]),
+);
+const MOOD_LOOKUP = new Map<string, CareReminder>(
+  Object.entries(PROTOCOL_DB.moodMap).map(([k, v]) => [k.toLowerCase(), v]),
+);
+const FLOW_LOOKUP = new Map<string, CareReminder>(
+  Object.entries(PROTOCOL_DB.flowMap).map(([k, v]) => [k.toLowerCase(), v]),
+);
+const DISCHARGE_LOOKUP = new Map<string, CareReminder>(
+  Object.entries(PROTOCOL_DB.dischargeMap).map(([k, v]) => [
+    k.toLowerCase(),
+    v,
+  ]),
+);
+const CRAVING_LOOKUP = new Map<string, CareReminder>(
+  Object.entries(PROTOCOL_DB.cravingMap).map(([k, v]) => [k.toLowerCase(), v]),
+);
+const CRAVING_KEYS_BY_LENGTH = Object.keys(PROTOCOL_DB.cravingMap).sort(
+  (a, b) => b.length - a.length,
+);
+
 // ============================================================================
 // 5. ACCESSIBLE BREATHWORK, THERMAL TIMERS & HERBAL TEAS
 // ============================================================================
-
 
 const BREATH_PROTOCOLS = [
   {
@@ -2794,9 +2822,7 @@ const SOMATIC_THERAPIES = [
     instructions:
       "Dissolve 1–2 cups of Epsom salts in a warm bath or foot basin. Soaking helps relax tight muscles and warms your extremities so you can fall asleep more easily afterward.",
   },
-
 ];
-
 
 const BOTANICAL_ELIXIRS = [
   {
@@ -2840,7 +2866,6 @@ const BOTANICAL_ELIXIRS = [
   },
 ];
 
-
 const DEFAULT_RITUAL_ITEMS = [
   {
     id: "water",
@@ -2878,8 +2903,6 @@ const DEFAULT_RITUAL_ITEMS = [
   },
 ];
 
-
-
 function playCompletionTone() {
   if (typeof window === "undefined") return;
   try {
@@ -2912,7 +2935,6 @@ export default function SelfCarePage() {
     roman: "Phase II",
   });
 
-
   const [activeCategoryTab, setActiveCategoryTab] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_FEED_COUNT);
@@ -2938,7 +2960,7 @@ export default function SelfCarePage() {
   const [therapySecondsLeft, setTherapySecondsLeft] = useState(20 * 60);
   const [therapyRunning, setTherapyRunning] = useState(false);
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const todayStr = useMemo(() => format(new Date(), "yyyy-MM-dd"), []);
 
   useEffect(() => {
@@ -2964,22 +2986,34 @@ export default function SelfCarePage() {
 
   useEffect(() => {
     async function fetchTelemetry() {
+      let localDraftPayload: Record<string, any> | null = null;
+      try {
+        const localDraft = await getLocalDraft(`daily_logs_${todayStr}`);
+        if (localDraft && !localDraft.synced && localDraft.payload) {
+          localDraftPayload = localDraft.payload;
+        }
+      } catch {
+        // Ignore IndexedDB lookup errors
+      }
+
       const {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) {
+        if (localDraftPayload) setTodayLog(localDraftPayload);
         setLoading(false);
         return;
       }
 
-      const [{ data: logData }, { data: profile }, { data: startLogs }] =
+      const [{ data: logRows }, { data: profile }, { data: startLogs }] =
         await Promise.all([
           supabase
             .from("daily_logs")
             .select("*")
             .eq("user_id", user.id)
             .eq("log_date", todayStr)
-            .maybeSingle(),
+            .order("updated_at", { ascending: false })
+            .limit(1),
           supabase
             .from("profiles")
             .select("cycle_length, period_length, luteal_phase_length")
@@ -2994,7 +3028,12 @@ export default function SelfCarePage() {
             .order("log_date", { ascending: true }),
         ]);
 
-      if (logData) setTodayLog(logData);
+      const logData = logRows?.[0] || null;
+      if (localDraftPayload) {
+        setTodayLog({ ...(logData || {}), ...localDraftPayload });
+      } else if (logData) {
+        setTodayLog(logData);
+      }
 
       const cycleLen = Number(profile?.cycle_length) || 28;
       const periodLen = Number(profile?.period_length) || 5;
@@ -3167,67 +3206,89 @@ export default function SelfCarePage() {
           .filter(Boolean)
       : [];
 
-  const rawCravings = todayLog?.cravings;
-  const parsedCravings: string[] =
-    typeof rawCravings === "string" && rawCravings.trim() !== ""
-      ? rawCravings
-          .split(",")
-          .map((c) => c.trim())
-          .filter(Boolean)
-      : [];
+  const plainCravingsText = useMemo(
+    () => stripHtmlToPlainText(todayLog?.cravings),
+    [todayLog?.cravings],
+  );
 
   const activePrescriptions: CareReminder[] = useMemo(() => {
     const list: CareReminder[] = [];
+    const seenIds = new Set<string>();
+
+    const pushUnique = (item?: CareReminder) => {
+      if (!item || seenIds.has(item.id)) return;
+      seenIds.add(item.id);
+      list.push(item);
+    };
+
     const allActiveSymptoms = Array.from(
       new Set([...parsedSymptoms, ...simulatedItems]),
     );
 
     allActiveSymptoms.forEach((symptom) => {
-      if (symptom === "None") return;
-      const match = PROTOCOL_DB.symptomMap[symptom];
-      if (match) list.push(match);
+      if (symptom.toLowerCase() === "none") return;
+      pushUnique(SYMPTOM_LOOKUP.get(symptom.toLowerCase()));
     });
 
     parsedMoods.forEach((mood) => {
-      const match = PROTOCOL_DB.moodMap[mood];
-      if (match) list.push(match);
+      pushUnique(MOOD_LOOKUP.get(mood.toLowerCase()));
     });
 
-    if (todayLog?.flow && PROTOCOL_DB.flowMap[todayLog.flow]) {
-      list.push(PROTOCOL_DB.flowMap[todayLog.flow]);
+    if (todayLog?.flow) {
+      pushUnique(FLOW_LOOKUP.get(String(todayLog.flow).toLowerCase()));
     }
 
-    if (todayLog?.discharge && PROTOCOL_DB.dischargeMap[todayLog.discharge]) {
-      list.push(PROTOCOL_DB.dischargeMap[todayLog.discharge]);
+    if (todayLog?.discharge) {
+      pushUnique(
+        DISCHARGE_LOOKUP.get(String(todayLog.discharge).toLowerCase()),
+      );
     }
 
-    parsedCravings.forEach((craving) => {
-      const cMatch = PROTOCOL_DB.cravingMap[craving];
-      if (cMatch) list.push(cMatch);
-    });
-
-    if (todayLog?.what_you_need_note) {
-      const plainNeed = todayLog.what_you_need_note
-        .replace(/<[^>]*>/g, "")
-        .trim();
-      if (plainNeed) {
-        list.push({
-          id: "personal-need",
-          code: "PN-001",
-          keyName: "Personal Need",
-          icon: Heart,
-          title: "Your Personal Need Today",
-          mechanism:
-            "A personal comfort or boundary note you recorded in today's check-in.",
-          text: `You noted that you need: "${plainNeed}". Give yourself permission to honor or ask for this today.`,
-          cofactors: "Self-Kindness • Gentle Boundaries",
-          category: "Personal Need",
+    if (plainCravingsText) {
+      // 1. Exact token match for comma/semicolon-separated chips
+      plainCravingsText
+        .split(/[,;\n•]+/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .forEach((token) => {
+          pushUnique(CRAVING_LOOKUP.get(token.toLowerCase()));
         });
+
+      // 2. Phrase match for free-form sentences typed in the Cravings rich-text editor
+      let remainingText = plainCravingsText;
+      for (const key of CRAVING_KEYS_BY_LENGTH) {
+        const regex = new RegExp(`\\b${escapeRegExp(key)}\\b`, "i");
+        if (regex.test(remainingText)) {
+          pushUnique(CRAVING_LOOKUP.get(key.toLowerCase()));
+          remainingText = remainingText.replace(regex, " ");
+        }
       }
     }
 
+    const plainNeed = stripHtmlToPlainText(todayLog?.what_you_need_note);
+    if (plainNeed) {
+      pushUnique({
+        id: "personal-need",
+        code: "PN-001",
+        keyName: "Personal Need",
+        icon: Heart,
+        title: "Your Personal Need Today",
+        mechanism:
+          "A personal comfort or boundary note you recorded in today's check-in.",
+        text: `You noted that you need: "${plainNeed}". Give yourself permission to honor or ask for this today.`,
+        cofactors: "Self-Kindness • Gentle Boundaries",
+        category: "Personal Need",
+      });
+    }
+
     return list;
-  }, [parsedSymptoms, simulatedItems, parsedMoods, parsedCravings, todayLog]);
+  }, [
+    parsedSymptoms,
+    simulatedItems,
+    parsedMoods,
+    plainCravingsText,
+    todayLog,
+  ]);
 
   const filteredLibrary: CareReminder[] = useMemo(() => {
     return PROTOCOL_DB.masterLibrary.filter((item) => {
@@ -3304,7 +3365,6 @@ export default function SelfCarePage() {
 
   return (
     <div className="animate-in fade-in duration-300 max-w-[1320px] mx-auto pb-20 text-ink space-y-8">
-
       {/* I. ARCHITECTURAL MASTHEAD & TELEMETRY LEDGER */}
 
       <section className="bg-white border border-line rounded-[28px] shadow-soft overflow-hidden">
@@ -3430,9 +3490,7 @@ export default function SelfCarePage() {
         </div>
       </section>
 
-
       {/* II. TODAY'S PERSONALIZED CARE GUIDES & DAILY COMFORT CHECKLIST */}
-
 
       <section className="bg-white border border-line rounded-[28px] shadow-soft overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
@@ -3549,7 +3607,6 @@ export default function SelfCarePage() {
 
           {/* RIGHT 5 COLUMNS: DAILY COMFORT CHECKLIST */}
 
-
           <div className="lg:col-span-5 p-7 sm:p-9 bg-[#fcf9fa] flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-3 pb-5 mb-5 border-b border-line/80">
@@ -3652,10 +3709,7 @@ export default function SelfCarePage() {
         </div>
       </section>
 
-
-
       {/* III. GUIDED BREATHING PACER, WARMTH TIMER & HERBAL TEAS */}
-
 
       <section className="bg-white border border-line rounded-[28px] shadow-soft overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
@@ -3695,8 +3749,6 @@ export default function SelfCarePage() {
                 </div>
               </div>
 
-
-
               <div className="mb-6">
                 <h4 className="text-[15px] font-bold text-ink">
                   {activeBreathProtocol.name}
@@ -3731,8 +3783,6 @@ export default function SelfCarePage() {
                   </div>
                 </div>
 
-
-
                 <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
                   {activeBreathProtocol.phases.map((p, idx) => (
                     <span
@@ -3749,8 +3799,6 @@ export default function SelfCarePage() {
                 </div>
               </div>
             </div>
-
-
 
             <div className="pt-5 border-t border-line/70 flex items-center gap-2.5">
               <button
@@ -3784,8 +3832,6 @@ export default function SelfCarePage() {
               </button>
             </div>
           </div>
-
-
 
           <div className="lg:col-span-6 p-7 sm:p-9 flex flex-col justify-between">
             <div>
@@ -3823,8 +3869,6 @@ export default function SelfCarePage() {
                 </div>
               </div>
 
-
-
               <div className="space-y-4">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#a55f78] block">
@@ -3860,10 +3904,6 @@ export default function SelfCarePage() {
               </div>
             </div>
 
-
-
-
-
             <div className="pt-5 mt-6 border-t border-line/70 flex items-center gap-2.5">
               <button
                 type="button"
@@ -3896,8 +3936,6 @@ export default function SelfCarePage() {
             </div>
           </div>
         </div>
-
-
 
         <div className="border-t border-line bg-[#fcf9fa]">
           <div className="px-7 sm:px-9 py-4 border-b border-line/70 flex flex-wrap items-center justify-between gap-2">
@@ -3949,12 +3987,8 @@ export default function SelfCarePage() {
 
       {/* IV. 3-COLUMN INSTAGRAM-STYLE CONTINUOUS SCROLL FEED  */}
 
-
       <section className="bg-white border border-line rounded-[28px] p-6 sm:p-9 shadow-soft space-y-6">
-
-
         {/* Top Header & Search Bar */}
-
 
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-line/70">
           <div>
@@ -3997,10 +4031,7 @@ export default function SelfCarePage() {
               )}
             </div>
 
-
-
             {/* 3-Column / 2-Column / 1-Column Switcher */}
-
 
             <div className="hidden md:inline-flex bg-[#fcf9fa] border border-line rounded-2xl p-1 shrink-0">
               {([3, 2, 1] as const).map((colCount) => (
@@ -4097,8 +4128,6 @@ export default function SelfCarePage() {
                     className="p-5 sm:p-6 rounded-3xl bg-[#fcf9fa] border border-line hover:border-[#d990a8] transition-all flex flex-col justify-between space-y-4"
                   >
                     <div className="space-y-3">
-                      
-                      
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="px-2.5 py-0.5 rounded-full bg-[#fff0f3] border border-[#f4c2c2] text-[10px] font-extrabold text-[#a55f78] tabular-nums shrink-0">
@@ -4183,7 +4212,7 @@ export default function SelfCarePage() {
             </div>
 
             {/* Automatic Load-More Status Indicator at Bottom of Feed */}
-            
+
             {visibleCount < filteredLibrary.length && (
               <div className="py-4 text-center">
                 <button

@@ -4,10 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
-  // 1. Bypass auth proxy completely for background Web Push API & Service Workers
-  
+  // 1. Bypass auth proxy completely for background Web Push, session sync API & Service Workers
+
   if (
     pathname.startsWith("/api/push") ||
+    pathname.startsWith("/api/session-sync") ||
     pathname.startsWith("/moonday-sw.js") ||
     pathname.startsWith("/sw.js")
   ) {
@@ -68,9 +69,7 @@ export async function proxy(request: NextRequest) {
       const { data, error } = await supabase.auth.getUser();
       if (!error && data?.user) {
         user = data.user;
-
       } else {
-
         // Auto-heal: wipe corrupted or expired sb-* cookie chunks from the browser
 
         sbCookies.forEach((cookie) => {
@@ -119,8 +118,8 @@ export const config = {
      * Match all request paths except:
      * - _next/static, _next/image, favicon.ico, manifest.json
      * - moonday-sw.js, sw.js, workbox-*.js (Service Workers)
-     * - api/push (Background Web Push daemon endpoint)
+     * - api/push, api/session-sync (Background push & session sync endpoints)
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest\\.json|moonday-sw\\.js|sw\\.js|api/push|workbox-.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest\\.json|moonday-sw\\.js|sw\\.js|api/push|api/session-sync|workbox-.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

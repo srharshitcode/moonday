@@ -91,6 +91,7 @@ export default function CalendarPage() {
   };
 
   // === THE SMART CALCULATION ENGINE ===
+
   let dynamicCycle = Number(profile.cycle_length) || 28;
   const luteal = Number(profile.luteal_length) || 14;
 
@@ -106,7 +107,7 @@ export default function CalendarPage() {
   const fertileDays = new Set<string>();
   const lutealPhaseDays = new Set<string>();
 
-  // 1. HISTORICAL CYCLES
+  
   allStartDates.forEach((startDate) => {
     const pastOvulation = subDays(startDate, luteal);
     ovulationDays.add(format(pastOvulation, "yyyy-MM-dd"));
@@ -124,6 +125,7 @@ export default function CalendarPage() {
   });
 
   // 2. FUTURE CYCLES
+  
   if (allStartDates.length > 0) {
     const latestStartDate = allStartDates[allStartDates.length - 1];
 
@@ -170,7 +172,9 @@ export default function CalendarPage() {
 
   return (
     <div className="animate-in fade-in duration-300 w-full max-w-[900px] mx-auto pb-10 px-3 md:px-0">
+
       {/* PAGE HEADER */}
+
       <div className="mb-4 md:mb-[20px]">
         <h2 className="text-[20px] md:text-[24px] font-bold text-ink mb-1 flex items-center gap-2">
           MoonDay Calendar <CalendarIcon className="w-5 h-5 text-[#d990a8]" />
@@ -183,7 +187,9 @@ export default function CalendarPage() {
       </div>
 
       <div className="bg-white border border-[#fbeaf0] rounded-[16px] md:rounded-[24px] p-3 sm:p-5 md:p-[24px] shadow-sm w-full">
+
         {/* CALENDAR CONTROLS */}
+
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 mb-4 md:mb-6">
           <h3 className="text-[16px] sm:text-[18px] md:text-[22px] font-extrabold text-[#765f6b] tracking-tight">
             {format(currentDate, "MMMM yyyy")}
@@ -215,6 +221,7 @@ export default function CalendarPage() {
         </div>
 
         {/* DAYS OF WEEK */}
+
         <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2 mb-2 text-center">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
             <div
@@ -227,6 +234,7 @@ export default function CalendarPage() {
         </div>
 
         {/* CALENDAR GRID */}
+
         <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2.5">
           {emptyDays.map((empty) => (
             <div
@@ -285,6 +293,7 @@ export default function CalendarPage() {
                 </span>
 
                 {/* BOTTOM BADGE CONTAINER */}
+
                 <div className="mt-auto flex flex-col items-center gap-0.5 w-full">
                   {dayLog?.is_period_start === true && (
                     <span className="text-[7px] sm:text-[8px] md:text-[9px] font-extrabold text-white bg-red-900 px-1 sm:px-1.5 py-0.5 rounded shadow-sm tracking-wide truncate w-[90%] text-center">
@@ -314,7 +323,9 @@ export default function CalendarPage() {
           })}
         </div>
 
+
         {/* RESPONSIVE LEGEND */}
+        
         <div className="mt-5 sm:mt-8 flex flex-wrap gap-x-3 sm:gap-x-6 gap-y-2 sm:gap-y-3 pt-4 sm:pt-5 border-t border-[#fbeaf0] justify-center">
           <div className="flex items-center gap-1 sm:gap-1.5">
             <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded bg-red-900 shadow-sm"></div>

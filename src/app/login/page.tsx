@@ -21,7 +21,7 @@ import {
 
 /**
  * Custom Geometric Crescent Moon & Star Vector Emblem
- */
+*/
 
 
 const MoonDayCrest = ({ className = "w-10 h-10" }: { className?: string }) => (

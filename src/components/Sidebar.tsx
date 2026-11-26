@@ -31,6 +31,7 @@ export default function Sidebar() {
   );
 
   // 3. Close sidebar automatically when a link is clicked on mobile
+
   useEffect(() => {
     setIsOpen(false);
   }, [pathname]);
@@ -57,23 +58,19 @@ export default function Sidebar() {
       const swipeDistanceX = touchEndX - touchStartX;
       const swipeDistanceY = Math.abs(touchEndY - touchStartY);
 
-      // Require the swipe to be mostly horizontal (ignore if they scrolled up/down a lot)
+
       if (swipeDistanceY > 60) return;
 
-      // SWIPE RIGHT TO OPEN
-      // Widen the edge zone to 80px (much easier to hit with a phone case)
-      // Lower the required swipe distance to just 35px for a quick flick
+
       if (swipeDistanceX > 35 && touchStartX < 80 && !isOpen) {
         setIsOpen(true);
       }
 
-      // SWIPE LEFT TO CLOSE
       if (swipeDistanceX < -35 && isOpen) {
         setIsOpen(false);
       }
     };
 
-    // Use capturing phase to guarantee we catch the touch before nested elements consume it
     document.addEventListener("touchstart", handleTouchStart, {
       passive: true,
       capture: true,
@@ -93,7 +90,7 @@ export default function Sidebar() {
     };
   }, [isOpen]);
 
-  // 5. Fetch a random quote from Supabase on mount
+
   useEffect(() => {
     async function fetchQuote() {
       const supabase = createClient();
@@ -132,7 +129,7 @@ export default function Sidebar() {
 
   return (            
     <>
-      {/* 6. Background Overlay for Mobile (Click to close) */}
+
       {isOpen && (
         <div
           onClick={() => setIsOpen(false)}
@@ -140,7 +137,7 @@ export default function Sidebar() {
         />
       )}
 
-      {/* 7. The Sidebar Component */}
+
       <aside
         className={`
           fixed top-0 left-0 z-50 h-screen w-[260px] md:w-[245px] bg-surface flex flex-col border-r border-line overflow-y-auto shadow-2xl md:shadow-none
@@ -158,7 +155,7 @@ export default function Sidebar() {
               Your cycle. Your space. Your story.
             </p>
           </div>
-          {/* Close button for mobile users who prefer tapping over swiping */}
+
           <button
             onClick={() => setIsOpen(false)}
             className="md:hidden p-2 text-muted hover:text-ink hover:bg-slate-50 rounded-lg transition-colors"

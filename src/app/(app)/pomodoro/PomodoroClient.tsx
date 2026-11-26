@@ -6,9 +6,11 @@ import React, {
   useMemo,
   useRef,
   useCallback,
+  memo,
 } from "react";
 import Link from "next/link";
 import { format } from "date-fns";
+import { createClient } from "@/utils/supabase/client";
 import {
   Settings,
   Play,
@@ -21,7 +23,9 @@ import {
   Check,
   Upload,
   Volume2,
+  VolumeX,
   Image as ImageIcon,
+  Film,
   Music,
   ArrowLeft,
   Maximize2,
@@ -35,6 +39,12 @@ import {
   Sliders,
   Sparkles,
   Target,
+  Eye,
+  EyeOff,
+  Sun,
+  Monitor,
+  Cloud,
+  CloudOff,
 } from "lucide-react";
 
 type TimerMode = "focus" | "shortBreak" | "longBreak";
@@ -52,6 +62,10 @@ type AcousticTone =
 
 type AmbientSoundId =
   | "none"
+  | "deep_focus_study"
+  | "midnight_deep_focus"
+  | "deep_mountain_rain"
+  | "the_possible_audio"
   | "soft_rain"
   | "pink_noise"
   | "forest_wind"
@@ -59,7 +73,13 @@ type AmbientSoundId =
   | "warm_drone"
   | "custom_audio";
 
+type HostedWallpaperId =
+  | "none"
+  | "sanctuary_live"
+  | "the_possible_live"
+  | "still_sanctuary";
 
+type IdleDisplayMode = "off" | "fade" | "hide";
 type FontStyleId = "serif" | "sans" | "mono";
 type TimerVisualStyle = "ring" | "minimal" | "bar";
 type SettingsSectionId =
@@ -69,6 +89,7 @@ type SettingsSectionId =
   | "ambient"
   | "chimes"
   | "zen";
+type TaskSyncState = "loading" | "synced" | "saving" | "local";
 
 interface TodoItem {
   id: string;
@@ -76,6 +97,17 @@ interface TodoItem {
   completed: boolean;
   estPomodoros: number;
   completedPomodoros: number;
+}
+
+interface DbPomodoroTask {
+  id: string;
+  user_id: string;
+  text: string;
+  completed: boolean;
+  est_pomodoros: number;
+  completed_pomodoros: number;
+  is_active: boolean;
+  sort_order: number;
 }
 
 interface IllustratedTheme {
@@ -93,188 +125,483 @@ interface IllustratedTheme {
   celestialColor: string;
 }
 
+interface AdaptivePalette {
+  isDark: boolean;
+  accentHex: string;
+  tintRgb: [number, number, number];
+  modalBg: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  baseHex: string;
+}
+
+interface ResolvedMediaAsset {
+  url: string;
+  expiresAt: number;
+}
+
+const STORAGE_KEY = "moonday_pomodoro_sanctuary_v1";
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function createTaskUuid(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function isValidUuid(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
 // ============================================================================
-// 18 MULTI-COLOR SOFT ILLUSTRATED SANCTUARY SCENES
+// 4 PRIVATE HOSTED AMBIENT AUDIO TRACKS 
 // ============================================================================
 
+const CURATED_AMBIENT_TRACKS: Array<{
+  id: Extract<
+    AmbientSoundId,
+    | "deep_focus_study"
+    | "midnight_deep_focus"
+    | "deep_mountain_rain"
+    | "the_possible_audio"
+  >;
+  mediaKey: string;
+  label: string;
+  sub: string;
+  badge: string;
+  url: string;
+}> = [
+  {
+    id: "deep_focus_study",
+    mediaKey: "study",
+    label: "Deep Focus Ambient Study",
+    sub: "Warm studio flow for reading & coding",
+    badge: "Studio",
+    url: "/api/media/study",
+  },
+  {
+    id: "midnight_deep_focus",
+    mediaKey: "midnight",
+    label: "Midnight Deep Focus",
+    sub: "Late-night atmospheric immersion",
+    badge: "Studio",
+    url: "/api/media/midnight",
+  },
+  {
+    id: "deep_mountain_rain",
+    mediaKey: "rain",
+    label: "Deep Mountain Rain",
+    sub: "Continuous natural mountain rainfall",
+    badge: "Studio",
+    url: "/api/media/rain",
+  },
+  {
+    id: "the_possible_audio",
+    mediaKey: "thepossibleaudio",
+    label: "The Possible",
+    sub: "Signature studio focus soundscape",
+    badge: "Studio",
+    url: "/api/media/thepossibleaudio",
+  },
+];
+
+// ============================================================================
+// 3 PRIVATE HOSTED WALLPAPERS 
+// ============================================================================
+
+const HOSTED_WALLPAPERS: Array<{
+  id: Exclude<HostedWallpaperId, "none">;
+  mediaKey: string;
+  label: string;
+  sub: string;
+  type: "video" | "image";
+  badge: string;
+  url: string;
+}> = [
+  {
+    id: "sanctuary_live",
+    mediaKey: "wallpaper",
+    label: "Sanctuary Live Wallpaper",
+    sub: "2-minute looping motion backdrop",
+    type: "video",
+    badge: "Live Loop",
+    url: "/api/media/wallpaper",
+  },
+  {
+    id: "the_possible_live",
+    mediaKey: "thepossiblewall",
+    label: "The Possible Live",
+    sub: "Looping cinematic focus backdrop",
+    type: "video",
+    badge: "Live Loop",
+    url: "/api/media/thepossiblewall",
+  },
+  {
+    id: "still_sanctuary",
+    mediaKey: "stillwallpaper",
+    label: "Sanctuary Still Wallpaper",
+    sub: "Crisp zero-motion HD atmosphere",
+    type: "image",
+    badge: "HD Still",
+    url: "/api/media/stillwallpaper",
+  },
+];
+
+const VALID_HOSTED_WALLPAPER_IDS: ReadonlyArray<HostedWallpaperId> = [
+  "none",
+  "sanctuary_live",
+  "the_possible_live",
+  "still_sanctuary",
+];
+
+const VALID_PERSISTABLE_AMBIENT_IDS: ReadonlyArray<AmbientSoundId> = [
+  "none",
+  "deep_focus_study",
+  "midnight_deep_focus",
+  "deep_mountain_rain",
+  "the_possible_audio",
+  "soft_rain",
+  "pink_noise",
+  "forest_wind",
+  "binaural_432",
+  "warm_drone",
+];
+
+// ============================================================================
+// CLIENT-SIDE DIRECT CDN URL CACHE 
+// ============================================================================
+
+const clientMediaUrlCache = new Map<string, ResolvedMediaAsset>();
+
+async function resolveDirectMediaAsset(
+  mediaKey: string,
+  forceRefresh = false,
+): Promise<ResolvedMediaAsset> {
+  const now = Date.now();
+  if (!forceRefresh) {
+    const cached = clientMediaUrlCache.get(mediaKey);
+    if (cached && cached.expiresAt > now + 5_000) {
+      return cached;
+    }
+  }
+
+  try {
+    const query = forceRefresh ? `?mode=url&r=${now}` : "?mode=url";
+    const res = await fetch(`/api/media/${mediaKey}${query}`, {
+      credentials: "same-origin",
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { url?: string; expiresAt?: number };
+      if (data?.url) {
+        const entry: ResolvedMediaAsset = {
+          url: data.url,
+          expiresAt: data.expiresAt || now + 40_000,
+        };
+        clientMediaUrlCache.set(mediaKey, entry);
+        return entry;
+      }
+    }
+  } catch {}
+
+  return {
+    url: forceRefresh
+      ? `/api/media/${mediaKey}?r=${now}`
+      : `/api/media/${mediaKey}`,
+    expiresAt: now + 30_000,
+  };
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+function extractPaletteFromImageElement(
+  img: HTMLImageElement,
+): AdaptivePalette | null {
+  try {
+    const canvas = document.createElement("canvas");
+    const size = 24;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+
+    ctx.drawImage(img, 0, 0, size, size);
+    const { data } = ctx.getImageData(0, 0, size, size);
+
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let count = 0;
+
+    let bestAccent = { r: 148, g: 82, b: 106, score: -1 };
+
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 128) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      rSum += r;
+      gSum += g;
+      bSum += b;
+      count++;
+
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const lumWeight = 1 - Math.abs(lum - 0.5) * 1.4;
+      const score = sat * Math.max(0.15, lumWeight);
+      if (score > bestAccent.score) {
+        bestAccent = { r, g, b, score };
+      }
+    }
+
+    if (count === 0) return null;
+
+    const avgR = Math.round(rSum / count);
+    const avgG = Math.round(gSum / count);
+    const avgB = Math.round(bSum / count);
+    const avgLum = (0.299 * avgR + 0.587 * avgG + 0.114 * avgB) / 255;
+    const isDark = avgLum < 0.54;
+
+    let accR = bestAccent.r;
+    let accG = bestAccent.g;
+    let accB = bestAccent.b;
+    const accLum = (0.299 * accR + 0.587 * accG + 0.114 * accB) / 255;
+
+    if (bestAccent.score < 0.12) {
+      accR = isDark ? 214 : 132;
+      accG = isDark ? 152 : 84;
+      accB = isDark ? 174 : 104;
+    } else if (isDark && accLum < 0.42) {
+      accR = Math.min(240, Math.round(accR + (255 - accR) * 0.42));
+      accG = Math.min(240, Math.round(accG + (255 - accG) * 0.42));
+      accB = Math.min(240, Math.round(accB + (255 - accB) * 0.42));
+    } else if (!isDark && accLum > 0.56) {
+      accR = Math.round(accR * 0.62);
+      accG = Math.round(accG * 0.62);
+      accB = Math.round(accB * 0.62);
+    }
+
+    // Eye-comfortable matte tinting (avoids glaring white glaze on bright photos)
+    const tintR = isDark
+      ? Math.round(avgR * 0.45 + 14)
+      : Math.round(avgR * 0.34 + 136);
+    const tintG = isDark
+      ? Math.round(avgG * 0.45 + 14)
+      : Math.round(avgG * 0.34 + 134);
+    const tintB = isDark
+      ? Math.round(avgB * 0.45 + 16)
+      : Math.round(avgB * 0.34 + 132);
+
+    return {
+      isDark,
+      accentHex: rgbToHex(accR, accG, accB),
+      tintRgb: [tintR, tintG, tintB],
+      modalBg: isDark
+        ? `rgba(${Math.max(18, tintR)}, ${Math.max(18, tintG)}, ${Math.max(22, tintB)}, 0.88)`
+        : `rgba(${Math.min(228, tintR + 10)}, ${Math.min(226, tintG + 10)}, ${Math.min(224, tintB + 10)}, 0.93)`,
+      textColor: isDark ? "#f6f2f4" : "#211b1e",
+      mutedColor: isDark
+        ? "rgba(246, 242, 244, 0.72)"
+        : "rgba(33, 27, 30, 0.68)",
+      borderColor: isDark
+        ? "rgba(255, 255, 255, 0.2)"
+        : "rgba(33, 27, 30, 0.16)",
+      baseHex: rgbToHex(avgR, avgG, avgB),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// EYE-COMFORT ILLUSTRATED SANCTUARY SCENES
+// ============================================================================
 
 const ILLUSTRATED_THEMES: IllustratedTheme[] = [
   {
     id: "rosewater_sanctuary",
     name: "Rosewater Valley",
-    subtitle: "Dusty rose hills & warm silk mist",
+    subtitle: "Muted dusty rose & matte silk mist",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #f3e7eb 0%, #ead6dd 52%, #dfbec9 100%)",
-    accentHex: "#a55f78",
-    cardBg: "rgba(250, 245, 247, 0.72)",
-    modalBg: "#f6eff2",
-    textColor: "#2b2025",
-    mutedColor: "#6e5a63",
-    horizonColors: ["#e2c4ce", "#d5aebc", "#c392a3"],
-    celestialColor: "#fff7f9",
+      "linear-gradient(180deg, #dcd0d4 0%, #cfbfc5 52%, #bfa9b2 100%)",
+    accentHex: "#8f4f66",
+    cardBg: "rgba(229, 220, 223, 0.58)",
+    modalBg: "rgba(227, 218, 221, 0.93)",
+    textColor: "#261c20",
+    mutedColor: "#57444c",
+    horizonColors: ["#ccb8c0", "#bda4ae", "#ab8e9a"],
+    celestialColor: "#ebe1e4",
   },
-
   {
     id: "amber_parchment",
     name: "Honey E-Ink Paper",
-    subtitle: "Zero-glare warm antique parchment",
+    subtitle: "Zero-glare warm matte parchment",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #efeae1 0%, #e5decf 55%, #d8cebb 100%)",
-    accentHex: "#8c6d46",
-    cardBg: "rgba(248, 245, 239, 0.76)",
-    modalBg: "#f3efe6",
-    textColor: "#2b261f",
-    mutedColor: "#6b6051",
-    horizonColors: ["#dfd5c3", "#d1c3ac", "#bfad92"],
-    celestialColor: "#fffdf7",
+      "linear-gradient(180deg, #dbd4c7 0%, #cec5b4 55%, #beb29e 100%)",
+    accentHex: "#7a5d3a",
+    cardBg: "rgba(229, 223, 212, 0.6)",
+    modalBg: "rgba(226, 220, 208, 0.93)",
+    textColor: "#26211a",
+    mutedColor: "#574d3f",
+    horizonColors: ["#c9beaa", "#b8aa93", "#a5947a"],
+    celestialColor: "#ece7dc",
   },
-
   {
     id: "warm_chai_oat",
     name: "Warm Chai & Oat",
-    subtitle: "Spiced cinnamon latte & soft linen",
+    subtitle: "Spiced oat linen & soft cinnamon",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #ede5de 0%, #e2d5ca 55%, #d3c0b0 100%)",
-    accentHex: "#8c583a",
-    cardBg: "rgba(246, 241, 236, 0.76)",
-    modalBg: "#f2ebe4",
-    textColor: "#2b211b",
-    mutedColor: "#6e5a4f",
-    horizonColors: ["#dccbbd", "#cdb6a4", "#ba9d87"],
-    celestialColor: "#fffaf4",
+      "linear-gradient(180deg, #d9cfc6 0%, #cbbeb2 55%, #baa999 100%)",
+    accentHex: "#7d4d32",
+    cardBg: "rgba(226, 218, 210, 0.6)",
+    modalBg: "rgba(224, 215, 206, 0.93)",
+    textColor: "#261d17",
+    mutedColor: "#59483e",
+    horizonColors: ["#c5b5a7", "#b4a08f", "#a08976"],
+    celestialColor: "#ebe3db",
   },
-
   {
     id: "kyoto_matcha",
     name: "Kyoto Matcha Mist",
-    subtitle: "Soft sage mountains & morning dew",
+    subtitle: "Soft sage mountains & calm dew",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #e8efe9 0%, #d8e5db 55%, #c2d6c7 100%)",
-    accentHex: "#4d775b",
-    cardBg: "rgba(245, 249, 246, 0.74)",
-    modalBg: "#eff5f0",
-    textColor: "#1f2e24",
-    mutedColor: "#556b5c",
-    horizonColors: ["#c5d8ca", "#adc6b4", "#8fb099"],
-    celestialColor: "#fbfdf9",
+      "linear-gradient(180deg, #cfd9d1 0%, #bfccbf 55%, #abbcad 100%)",
+    accentHex: "#41664d",
+    cardBg: "rgba(218, 227, 220, 0.58)",
+    modalBg: "rgba(215, 225, 217, 0.93)",
+    textColor: "#1a261e",
+    mutedColor: "#435749",
+    horizonColors: ["#b5c6b8", "#9fb5a3", "#859f8a"],
+    celestialColor: "#e2eae4",
   },
-
   {
     id: "eucalyptus_olive",
     name: "Eucalyptus Grove",
-    subtitle: "Mediterranean olive & silver mist",
+    subtitle: "Muted olive & overcast silver mist",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #e7ebe4 0%, #d8dfd3 55%, #c4cebd 100%)",
-    accentHex: "#556b48",
-    cardBg: "rgba(243, 246, 241, 0.76)",
-    modalBg: "#eef2eb",
-    textColor: "#22291e",
-    mutedColor: "#5c6855",
-    horizonColors: ["#cbd4c4", "#b6c2ad", "#9dad92"],
-    celestialColor: "#fafdf7",
+      "linear-gradient(180deg, #d1d6cd 0%, #c2c9bc 55%, #afb8a7 100%)",
+    accentHex: "#495e3d",
+    cardBg: "rgba(219, 224, 216, 0.6)",
+    modalBg: "rgba(216, 221, 212, 0.93)",
+    textColor: "#1e241a",
+    mutedColor: "#4a5644",
+    horizonColors: ["#b9c2b2", "#a5b09c", "#8e9b84"],
+    celestialColor: "#e4e8e1",
   },
-
   {
     id: "lavender_dusk",
     name: "Lavender Meadow",
-    subtitle: "Soft lilac twilight & calm hills",
+    subtitle: "Soft lilac dusk & quiet hills",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #eae7f3 0%, #dcd6ec 55%, #c8bfe0 100%)",
-    accentHex: "#6b5b95",
-    cardBg: "rgba(246, 244, 251, 0.74)",
-    modalBg: "#f2eff9",
-    textColor: "#241f31",
-    mutedColor: "#605775",
-    horizonColors: ["#cec6e4", "#b9aed6", "#9f90c4"],
-    celestialColor: "#fcfaff",
+      "linear-gradient(180deg, #d5d1e0 0%, #c5bfd6 55%, #b1a8c7 100%)",
+    accentHex: "#5c4d84",
+    cardBg: "rgba(223, 219, 232, 0.58)",
+    modalBg: "rgba(220, 216, 230, 0.93)",
+    textColor: "#201b2b",
+    mutedColor: "#4e4663",
+    horizonColors: ["#bdb5d1", "#a99fc2", "#9285b0"],
+    celestialColor: "#e6e3ef",
   },
-
   {
     id: "terracotta_dunes",
     name: "Cashmere & Apricot",
-    subtitle: "Warm desert sand & golden sun",
+    subtitle: "Warm desert clay & muted gold",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #f4ebe4 0%, #ead9cc 55%, #dec3b0 100%)",
-    accentHex: "#a6634b",
-    cardBg: "rgba(251, 246, 242, 0.74)",
-    modalBg: "#f7f0ea",
-    textColor: "#2e221d",
-    mutedColor: "#735b51",
-    horizonColors: ["#e4cbb9", "#d6b49d", "#c49a7e"],
-    celestialColor: "#fffaf5",
+      "linear-gradient(180deg, #ded3ca 0%, #d1c0b2 55%, #c0a997 100%)",
+    accentHex: "#92543e",
+    cardBg: "rgba(230, 220, 212, 0.58)",
+    modalBg: "rgba(228, 218, 209, 0.93)",
+    textColor: "#291e19",
+    mutedColor: "#5e4940",
+    horizonColors: ["#cbb5a4", "#ba9e88", "#a6856c"],
+    celestialColor: "#ede4dc",
   },
-
   {
     id: "sunset_marigold",
     name: "Golden Hour Glow",
-    subtitle: "Soft marigold dusk & coral horizon",
+    subtitle: "Warm marigold haze & terracotta",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #f4e8de 0%, #edd5c3 52%, #e0bba3 100%)",
-    accentHex: "#b35c37",
-    cardBg: "rgba(251, 244, 238, 0.76)",
-    modalBg: "#f7eee6",
-    textColor: "#2e1f18",
-    mutedColor: "#755648",
-    horizonColors: ["#e7c7b0", "#dbafa3", "#c99383"],
-    celestialColor: "#fff6eb",
+      "linear-gradient(180deg, #ded0c4 0%, #d1bca9 52%, #c0a28c 100%)",
+    accentHex: "#9a4e2e",
+    cardBg: "rgba(230, 218, 208, 0.6)",
+    modalBg: "rgba(228, 215, 204, 0.93)",
+    textColor: "#291b14",
+    mutedColor: "#61463a",
+    horizonColors: ["#ccb09b", "#bc998c", "#a87e70"],
+    celestialColor: "#ede2d8",
   },
-
   {
     id: "nordic_fjord",
     name: "Nordic Fjord Dawn",
-    subtitle: "Serene glacier blue & misty pines",
+    subtitle: "Overcast slate blue & misty pines",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #e6eef4 0%, #d4e2ec 55%, #bccfde 100%)",
-    accentHex: "#486b85",
-    cardBg: "rgba(243, 247, 251, 0.74)",
-    modalBg: "#edf3f8",
-    textColor: "#1e2a33",
-    mutedColor: "#536775",
-    horizonColors: ["#c3d5e3", "#abc2d4", "#8eabc2"],
-    celestialColor: "#f7fbff",
+      "linear-gradient(180deg, #cfd8df 0%, #becbd6 55%, #a8bac9 100%)",
+    accentHex: "#3d5c73",
+    cardBg: "rgba(218, 226, 233, 0.58)",
+    modalBg: "rgba(215, 224, 231, 0.93)",
+    textColor: "#1a242c",
+    mutedColor: "#455765",
+    horizonColors: ["#b3c4d1", "#9bb1c2", "#819cb0"],
+    celestialColor: "#e3eaef",
   },
-
   {
     id: "coastal_periwinkle",
     name: "Periwinkle Sea Glass",
-    subtitle: "Soft hydrangea blue & calm tide",
+    subtitle: "Muted hydrangea blue & calm tide",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #e7ecf5 0%, #d6dff0 55%, #bfcbe3 100%)",
-    accentHex: "#4f6591",
-    cardBg: "rgba(244, 247, 252, 0.76)",
-    modalBg: "#eef2f9",
-    textColor: "#1d2433",
-    mutedColor: "#56637a",
-    horizonColors: ["#c6d2e8", "#b0c0dc", "#95a8cc"],
-    celestialColor: "#f8faff",
+      "linear-gradient(180deg, #d1d7e2 0%, #c0c9db 55%, #aab7cf 100%)",
+    accentHex: "#435780",
+    cardBg: "rgba(220, 225, 235, 0.6)",
+    modalBg: "rgba(217, 222, 233, 0.93)",
+    textColor: "#19202e",
+    mutedColor: "#48546b",
+    horizonColors: ["#b5c1d6", "#9faec9", "#8698b8"],
+    celestialColor: "#e4e9f2",
   },
-
   {
     id: "sakura_cloud",
     name: "Sakura Cloud Blossom",
-    subtitle: "Soft peach-blush sky & petals",
+    subtitle: "Soft dusty blush sky & petals",
     isDark: false,
     bgGradient:
-      "linear-gradient(180deg, #f6ecee 0%, #f0dce0 55%, #e6c8ce 100%)",
-    accentHex: "#b36676",
-    cardBg: "rgba(252, 246, 247, 0.76)",
-    modalBg: "#f9eff1",
-    textColor: "#2d2023",
-    mutedColor: "#755a60",
-    horizonColors: ["#ebd0d6", "#dfb9c2", "#cf9da9"],
-    celestialColor: "#fff9fa",
+      "linear-gradient(180deg, #e0d3d6 0%, #d4c1c6 55%, #c4aab0 100%)",
+    accentHex: "#995362",
+    cardBg: "rgba(232, 221, 224, 0.6)",
+    modalBg: "rgba(229, 218, 221, 0.93)",
+    textColor: "#281c1f",
+    mutedColor: "#61494f",
+    horizonColors: ["#cfb6bc", "#bf9fa7", "#ac848e"],
+    celestialColor: "#efe4e6",
   },
-
   {
     id: "velvet_mulberry",
     name: "Velvet Mulberry Night",
@@ -283,14 +610,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #1b1418 0%, #261b21 55%, #32222b 100%)",
     accentHex: "#dfa0b5",
-    cardBg: "rgba(38, 28, 33, 0.74)",
-    modalBg: "#231a1f",
-    textColor: "#f6eff2",
-    mutedColor: "#b8a3ad",
+    cardBg: "rgba(44, 32, 39, 0.46)",
+    modalBg: "rgba(33, 24, 29, 0.88)",
+    textColor: "#f8f2f5",
+    mutedColor: "#c5b0ba",
     horizonColors: ["#2d1f27", "#382630", "#462f3b"],
     celestialColor: "#f7d4e0",
   },
-
   {
     id: "bordeaux_cherry",
     name: "Bordeaux Black Cherry",
@@ -299,14 +625,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #1c1115 0%, #29171d 55%, #381f28 100%)",
     accentHex: "#e598ad",
-    cardBg: "rgba(42, 23, 30, 0.76)",
-    modalBg: "#26151b",
-    textColor: "#f9eff2",
-    mutedColor: "#c2a1ab",
+    cardBg: "rgba(48, 27, 35, 0.48)",
+    modalBg: "rgba(36, 20, 26, 0.88)",
+    textColor: "#fbf2f5",
+    mutedColor: "#ccaab4",
     horizonColors: ["#301a22", "#3d212b", "#4d2936"],
     celestialColor: "#ffe0e9",
   },
-
   {
     id: "espresso_amber",
     name: "Espresso & Amber",
@@ -315,14 +640,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #181412 0%, #241d19 55%, #302620 100%)",
     accentHex: "#d99f6c",
-    cardBg: "rgba(36, 29, 25, 0.76)",
-    modalBg: "#221b17",
-    textColor: "#f5eee8",
-    mutedColor: "#b5a395",
+    cardBg: "rgba(42, 34, 29, 0.48)",
+    modalBg: "rgba(32, 26, 22, 0.88)",
+    textColor: "#f7f0ea",
+    mutedColor: "#c2b0a2",
     horizonColors: ["#29211c", "#342923", "#42342c"],
     celestialColor: "#fce3c8",
   },
-
   {
     id: "midnight_forest",
     name: "Emerald Pine Nocturne",
@@ -331,14 +655,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #111a16 0%, #18251f 55%, #20322a 100%)",
     accentHex: "#88c4a6",
-    cardBg: "rgba(24, 37, 31, 0.74)",
-    modalBg: "#17231e",
-    textColor: "#eef6f2",
-    mutedColor: "#9ab5a7",
+    cardBg: "rgba(28, 43, 36, 0.46)",
+    modalBg: "rgba(21, 33, 28, 0.88)",
+    textColor: "#f1f8f4",
+    mutedColor: "#a7c2b4",
     horizonColors: ["#1b2a23", "#23362d", "#2c4439"],
     celestialColor: "#d4f2e2",
   },
-
   {
     id: "abyssal_teal",
     name: "Midnight Ocean Cove",
@@ -347,14 +670,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #0f171e 0%, #15222c 55%, #1c2f3c 100%)",
     accentHex: "#78c2c4",
-    cardBg: "rgba(21, 34, 44, 0.76)",
-    modalBg: "#142029",
-    textColor: "#eef6f8",
-    mutedColor: "#94b0b8",
+    cardBg: "rgba(24, 39, 50, 0.48)",
+    modalBg: "rgba(18, 30, 39, 0.88)",
+    textColor: "#f1f8fa",
+    mutedColor: "#a2bec6",
     horizonColors: ["#182732", "#203340", "#294152"],
     celestialColor: "#d2f4f5",
   },
-
   {
     id: "kyoto_twilight",
     name: "Kyoto Dusk Violet",
@@ -363,14 +685,13 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #171321 0%, #221c30 55%, #2e2540 100%)",
     accentHex: "#bfa2e8",
-    cardBg: "rgba(34, 28, 48, 0.76)",
-    modalBg: "#201a2d",
-    textColor: "#f3effa",
-    mutedColor: "#ada1c4",
+    cardBg: "rgba(39, 32, 55, 0.48)",
+    modalBg: "rgba(30, 24, 43, 0.88)",
+    textColor: "#f5f1fc",
+    mutedColor: "#bab0d1",
     horizonColors: ["#261f36", "#312845", "#3f3357"],
     celestialColor: "#eadfff",
   },
-
   {
     id: "cosmic_indigo",
     name: "Starlight Astral Velvet",
@@ -379,10 +700,10 @@ const ILLUSTRATED_THEMES: IllustratedTheme[] = [
     bgGradient:
       "linear-gradient(180deg, #12131f 0%, #1a1c2e 55%, #252740 100%)",
     accentHex: "#a6a9e8",
-    cardBg: "rgba(26, 28, 46, 0.74)",
-    modalBg: "#191b2c",
-    textColor: "#f0f1fa",
-    mutedColor: "#9fa2c4",
+    cardBg: "rgba(30, 32, 53, 0.46)",
+    modalBg: "rgba(23, 25, 42, 0.88)",
+    textColor: "#f2f3fc",
+    mutedColor: "#aeb1d4",
     horizonColors: ["#1e2036", "#272a45", "#323657"],
     celestialColor: "#e2e4ff",
   },
@@ -397,7 +718,6 @@ const WORKFLOW_PRESETS = [
     short: 5,
     long: 15,
   },
-
   {
     id: "deep",
     name: "Deep Architecture",
@@ -406,7 +726,6 @@ const WORKFLOW_PRESETS = [
     short: 10,
     long: 25,
   },
-
   {
     id: "ultradian",
     name: "90m Ultradian Flow",
@@ -415,7 +734,6 @@ const WORKFLOW_PRESETS = [
     short: 20,
     long: 30,
   },
-
   {
     id: "luteal",
     name: "Gentle Luteal Pace",
@@ -424,7 +742,6 @@ const WORKFLOW_PRESETS = [
     short: 8,
     long: 20,
   },
-
   {
     id: "micro",
     name: "Micro-Step Starter",
@@ -433,7 +750,6 @@ const WORKFLOW_PRESETS = [
     short: 3,
     long: 10,
   },
-
   {
     id: "sprint",
     name: "Exam & Pitch Prep",
@@ -455,45 +771,66 @@ const SOFT_SOUND_LIBRARY: Array<{
     name: "432Hz Singing Bowl",
     desc: "Deep sanctuary resonance",
   },
-
   {
     id: "kalimba_drop",
     name: "Rosewood Kalimba",
     desc: "Gentle thumb-piano duo",
   },
-
   {
     id: "raindrop_chime",
     name: "Morning Raindrop",
     desc: "Soft water-droplet interval",
   },
-
   {
     id: "music_box",
     name: "Celesta Music Box",
     desc: "Delicate 3-note lullaby",
   },
-
   {
     id: "solfeggio528",
     name: "528Hz Soft Bloom",
     desc: "Breath-like harmonic swell",
   },
-
   {
     id: "whisper_bell",
     name: "Silk Whisper Bell",
     desc: "Ultra-quiet single chime",
   },
-
   {
     id: "custom_upload",
     name: "Uploaded Audio",
     desc: "Your custom sound file",
   },
-
   { id: "silent", name: "Silent Visual", desc: "Visual notification only" },
 ];
+
+// ============================================================================
+// SINGLETON WEB AUDIO ENGINE 
+// ============================================================================
+
+let sharedAudioCtx: AudioContext | null = null;
+let activeChimeAudio: HTMLAudioElement | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === "suspended") {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+function stopActiveChimeAudio() {
+  if (activeChimeAudio) {
+    activeChimeAudio.pause();
+    activeChimeAudio.currentTime = 0;
+    activeChimeAudio = null;
+  }
+}
 
 function playSoftChime(
   tone: AcousticTone,
@@ -502,21 +839,21 @@ function playSoftChime(
 ) {
   if (typeof window === "undefined" || tone === "silent") return;
 
+  stopActiveChimeAudio();
+
   if (tone === "custom_upload" && customAudioUrl) {
     try {
-      const audio = new Audio(customAudioUrl);
-      audio.volume = Math.max(0.05, Math.min(1, volumePct / 100));
-      audio.play().catch(() => {});
+      activeChimeAudio = new Audio(customAudioUrl);
+      activeChimeAudio.volume = Math.max(0.05, Math.min(1, volumePct / 100));
+      activeChimeAudio.play().catch(() => {});
       return;
     } catch {}
   }
 
-
-
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx: AudioContext = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+
     const masterGain = ctx.createGain();
     const safeVol = Math.max(0.02, Math.min(1, volumePct / 100)) * 0.24;
     masterGain.gain.setValueAtTime(safeVol, ctx.currentTime);
@@ -553,8 +890,6 @@ function playSoftChime(
       osc.stop(ctx.currentTime + startOffset + duration + 0.05);
     };
 
-
-
     if (tone === "velvet_harp" || tone === "custom_upload") {
       playNote(523.25, 0.0, 1.4, "triangle", 0.7);
       playNote(659.25, 0.14, 1.4, "sine", 0.8);
@@ -580,19 +915,13 @@ function playSoftChime(
     } else if (tone === "whisper_bell") {
       playNote(493.88, 0.0, 1.5, "sine", 0.55);
     }
-
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 3000);
   } catch {}
 }
 
 function playSoftMechanicalTick() {
-  if (typeof window === "undefined") return;
+  const ctx = getSharedAudioContext();
+  if (!ctx) return;
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx: AudioContext = new AudioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -601,13 +930,10 @@ function playSoftMechanicalTick() {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.03);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
+    osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 0.035);
-    setTimeout(() => ctx.close().catch(() => {}), 100);
   } catch {}
 }
-
-
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -620,15 +946,13 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-async function subscribeAndSyncWebPush(
-  fireAt: number | null,
-  title: string,
-  body: string,
-) {
+async function ensureWebPushSubscription() {
   if (
     typeof window === "undefined" ||
     !("serviceWorker" in navigator) ||
-    !("PushManager" in window)
+    !("PushManager" in window) ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
   ) {
     return;
   }
@@ -637,7 +961,7 @@ async function subscribeAndSyncWebPush(
     await navigator.serviceWorker.ready;
 
     let sub = await reg.pushManager.getSubscription();
-    if (!sub && Notification.permission === "granted") {
+    if (!sub) {
       const res = await fetch("/api/push");
       if (res.ok) {
         const { publicKey } = await res.json();
@@ -652,24 +976,195 @@ async function subscribeAndSyncWebPush(
       }
     }
 
-    if (fireAt) {
+    if (sub) {
       await fetch("/api/push", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "send_test",
-          delaySec: Math.max(1, Math.round((fireAt - Date.now()) / 1000)),
-          title,
-          body,
+          action: "subscribe",
+          subscription: sub.toJSON(),
         }),
-      });
+      }).catch(() => {});
     }
   } catch {}
 }
 
+// ============================================================================
+// MEMOIZED SUB-COMPONENTS 
+// ============================================================================
 
+const LiveClockBadge = memo(function LiveClockBadge({
+  use24HourClock,
+  showClockSeconds,
+  showClockDate,
+  timerFontFamily,
+  accentHex,
+  mutedColor,
+  isGlass,
+  isDark,
+  surfaceStyle,
+  onMidnightRollover,
+}: {
+  use24HourClock: boolean;
+  showClockSeconds: boolean;
+  showClockDate: boolean;
+  timerFontFamily: string;
+  accentHex: string;
+  mutedColor: string;
+  isGlass: boolean;
+  isDark: boolean;
+  surfaceStyle: React.CSSProperties;
+  onMidnightRollover: (newDay: string) => void;
+}) {
+  const [nowDate, setNowDate] = useState<Date | null>(null);
+  const dayRef = useRef<string>(format(new Date(), "yyyy-MM-dd"));
+
+  useEffect(() => {
+    const init = new Date();
+    dayRef.current = format(init, "yyyy-MM-dd");
+    setNowDate(init);
+
+    const id = setInterval(() => {
+      const current = new Date();
+      setNowDate(current);
+      const dayStr = format(current, "yyyy-MM-dd");
+      if (dayStr !== dayRef.current) {
+        dayRef.current = dayStr;
+        onMidnightRollover(dayStr);
+      }
+    }, 1000);
+
+    return () => clearInterval(id);
+  }, [onMidnightRollover]);
+
+  const timeText = useMemo(() => {
+    if (!nowDate) return "--:--";
+    const pattern = use24HourClock
+      ? showClockSeconds
+        ? "HH:mm:ss"
+        : "HH:mm"
+      : showClockSeconds
+        ? "h:mm:ss a"
+        : "h:mm a";
+    return format(nowDate, pattern);
+  }, [nowDate, use24HourClock, showClockSeconds]);
+
+  const dateText = useMemo(() => {
+    if (!nowDate) return "";
+    return format(nowDate, "EEEE • MMMM d");
+  }, [nowDate]);
+
+  return (
+    <div
+      style={surfaceStyle}
+      className="relative overflow-hidden px-5 py-3 rounded-[26px] text-right transition-colors duration-300"
+    >
+      {isGlass && (
+        <div
+          className="pointer-events-none absolute inset-x-3 top-0 h-px"
+          style={{
+            background: isDark
+              ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.6), transparent)"
+              : "linear-gradient(90deg, transparent, rgba(255,255,255,0.42), transparent)",
+          }}
+        />
+      )}
+      <div className="relative z-10 flex items-center justify-end gap-2">
+        <span
+          className="w-1.5 h-1.5 rounded-full animate-pulse"
+          style={{
+            backgroundColor: accentHex,
+            boxShadow: isDark ? `0 0 8px ${accentHex}` : undefined,
+          }}
+        />
+        <div
+          style={{
+            fontFamily: timerFontFamily,
+            textShadow:
+              isGlass && isDark ? "0 1px 12px rgba(0,0,0,0.35)" : undefined,
+          }}
+          className="text-[22px] sm:text-[26px] font-normal tracking-tight leading-none tabular-nums"
+        >
+          {timeText}
+        </div>
+      </div>
+      {showClockDate && (
+        <div
+          style={{ color: mutedColor }}
+          className="relative z-10 text-[10px] font-bold uppercase tracking-[0.18em] mt-1.5"
+        >
+          {dateText}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const IllustratedBackdrop = memo(function IllustratedBackdrop({
+  theme,
+}: {
+  theme: IllustratedTheme;
+}) {
+  return (
+    <svg
+      viewBox="0 0 1440 900"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      preserveAspectRatio="xMidYMid slice"
+      className="w-full h-full object-cover transition-all duration-700"
+    >
+      <circle
+        cx="1140"
+        cy="195"
+        r="145"
+        fill={theme.celestialColor}
+        fillOpacity={theme.isDark ? "0.22" : "0.14"}
+      />
+      <circle
+        cx="1140"
+        cy="195"
+        r="95"
+        fill={theme.celestialColor}
+        fillOpacity={theme.isDark ? "0.42" : "0.26"}
+      />
+      <circle
+        cx="1140"
+        cy="195"
+        r="56"
+        fill={theme.celestialColor}
+        fillOpacity={theme.isDark ? "0.8" : "0.52"}
+      />
+
+      <path
+        d="M-100 420 C240 360, 520 450, 860 390 C1150 340, 1340 410, 1560 370 L1560 900 L-100 900 Z"
+        fill={theme.horizonColors[0]}
+        fillOpacity="0.58"
+      />
+      <path
+        d="M-80 560 C220 470, 560 610, 920 510 C1180 440, 1360 530, 1540 490 L1540 900 L-80 900 Z"
+        fill={theme.horizonColors[1]}
+        fillOpacity="0.76"
+      />
+      <path
+        d="M-60 690 C310 610, 680 730, 1080 640 C1280 595, 1410 660, 1520 645 L1520 900 L-60 900 Z"
+        fill={theme.horizonColors[2]}
+        fillOpacity="0.92"
+      />
+
+      <g opacity="0.18" fill={theme.accentHex}>
+        <path d="M0 900 C40 770, 130 690, 220 650 C150 740, 95 820, 75 900 Z" />
+        <path d="M40 900 C95 790, 185 735, 275 710 C200 785, 140 845, 115 900 Z" />
+        <path d="M1440 900 C1390 775, 1310 695, 1220 655 C1290 745, 1345 820, 1365 900 Z" />
+      </g>
+    </svg>
+  );
+});
 
 export default function PomodoroClient() {
+  const supabase = useMemo(() => createClient(), []);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [taskSyncState, setTaskSyncState] = useState<TaskSyncState>("loading");
+
   const [mode, setMode] = useState<TimerMode>("focus");
   const [focusMins, setFocusMins] = useState(25);
   const [shortBreakMins, setShortBreakMins] = useState(5);
@@ -682,10 +1177,19 @@ export default function PomodoroClient() {
   const [cyclePhaseSync, setCyclePhaseSync] = useState(false);
 
   const [themeId, setThemeId] = useState("rosewater_sanctuary");
+  const [hostedWallpaperId, setHostedWallpaperId] =
+    useState<HostedWallpaperId>("sanctuary_live");
+  const [resolvedWallpaperUrl, setResolvedWallpaperUrl] = useState<
+    string | null
+  >(null);
+  const [hostedBgReady, setHostedBgReady] = useState(false);
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
   const [customBgType, setCustomBgType] = useState<"image" | "video">("image");
-  const [bgDimPct, setBgDimPct] = useState(10);
+  const [stillAdaptivePalette, setStillAdaptivePalette] =
+    useState<AdaptivePalette | null>(null);
+  const [bgDimPct, setBgDimPct] = useState(14);
   const [bgBlurPx, setBgBlurPx] = useState(0);
+  const [pauseVideoWhenPaused, setPauseVideoWhenPaused] = useState(true);
 
   const [fontStyle, setFontStyle] = useState<FontStyleId>("serif");
   const [visualStyle, setVisualStyle] = useState<TimerVisualStyle>("ring");
@@ -695,6 +1199,7 @@ export default function PomodoroClient() {
 
   const [chimeTone, setChimeTone] = useState<AcousticTone>("velvet_harp");
   const [customChimeUrl, setCustomChimeUrl] = useState<string | null>(null);
+  const [customChimeName, setCustomChimeName] = useState<string>("");
   const [chimeVolume, setChimeVolume] = useState(75);
   const [webPushEnabled, setWebPushEnabled] = useState(true);
 
@@ -703,42 +1208,30 @@ export default function PomodoroClient() {
   const [customAmbientName, setCustomAmbientName] = useState<string>("");
   const [ambientVolume, setAmbientVolume] = useState(45);
   const [pauseAmbientOnBreak, setPauseAmbientOnBreak] = useState(true);
+  const [previewAmbient, setPreviewAmbient] = useState(false);
+  const [ambientStreamStatus, setAmbientStreamStatus] = useState<
+    "idle" | "buffering" | "playing" | "error"
+  >("idle");
   const [tickSoundEnabled, setTickSoundEnabled] = useState(false);
 
   const [breathGuideOnBreak, setBreathGuideOnBreak] = useState(true);
-  const [autoHideUiIdle, setAutoHideUiIdle] = useState(false);
+  const [idleDisplayMode, setIdleDisplayMode] =
+    useState<IdleDisplayMode>("off");
+  const [hideTimerCompletely, setHideTimerCompletely] = useState(false);
   const [strictFocusLock, setStrictFocusLock] = useState(false);
   const [showEstPomodoros, setShowEstPomodoros] = useState(true);
   const [tabTitleCountdown, setTabTitleCountdown] = useState(true);
 
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [extraSecondsAdded, setExtraSecondsAdded] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const [completedSessionsToday, setCompletedSessionsToday] = useState(0);
   const [totalFocusMinutesToday, setTotalFocusMinutesToday] = useState(0);
 
-  const [nowDate, setNowDate] = useState<Date | null>(null);
-
-  const [todos, setTodos] = useState<TodoItem[]>([
-    {
-      id: "todo-1",
-      text: "Complete deep-focus priority block",
-      completed: false,
-      estPomodoros: 2,
-      completedPomodoros: 0,
-    },
-    {
-      id: "todo-2",
-      text: "Review notes & clear open action items",
-      completed: false,
-      estPomodoros: 1,
-      completedPomodoros: 0,
-    },
-
-  ]);
-
-
+  const [todos, setTodos] = useState<TodoItem[]>([]);
   const [newTodoText, setNewTodoText] = useState("");
-  const [activeTodoId, setActiveTodoId] = useState<string | null>("todo-1");
+  const [activeTodoId, setActiveTodoId] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
@@ -754,8 +1247,206 @@ export default function PomodoroClient() {
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const ambientInputRef = useRef<HTMLInputElement | null>(null);
   const chimeInputRef = useRef<HTMLInputElement | null>(null);
+  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const taskInputElRef = useRef<HTMLInputElement | null>(null);
+  const lastWallpaperRetryRef = useRef<number>(0);
+
   const customAmbientAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioReqIdRef = useRef(0);
   const synthAmbientCtxRef = useRef<AudioContext | null>(null);
+  const synthAmbientGainRef = useRef<GainNode | null>(null);
+
+  const customBgUrlRef = useRef<string | null>(null);
+  const customAmbientUrlRef = useRef<string | null>(null);
+  const customChimeUrlRef = useRef<string | null>(null);
+
+  const hasHydratedRef = useRef(false);
+  const statsDateRef = useRef<string>(format(new Date(), "yyyy-MM-dd"));
+  const endTimeRef = useRef<number | null>(null);
+  const lastTickSecondRef = useRef<number>(25 * 60);
+  const completedLockRef = useRef<boolean>(false);
+  const tickSoundEnabledRef = useRef<boolean>(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    tickSoundEnabledRef.current = tickSoundEnabled;
+  }, [tickSoundEnabled]);
+
+  const showToast = useCallback(
+    (title: string, body: string, durationMs = 4500) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setLiveToast({ title, body });
+      toastTimerRef.current = setTimeout(() => {
+        setLiveToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    },
+    [],
+  );
+
+  const activeTheme = useMemo(
+    () =>
+      ILLUSTRATED_THEMES.find((t) => t.id === themeId) || ILLUSTRATED_THEMES[0],
+    [themeId],
+  );
+
+  const activeHostedWallpaper = useMemo(
+    () => HOSTED_WALLPAPERS.find((w) => w.id === hostedWallpaperId) || null,
+    [hostedWallpaperId],
+  );
+
+  const isLiveWallpaperActive = Boolean(
+    (customBgUrl && customBgType === "video") ||
+    (!customBgUrl && activeHostedWallpaper?.type === "video"),
+  );
+
+  const isStillWallpaperActive = Boolean(
+    (customBgUrl && customBgType === "image") ||
+    (!customBgUrl && activeHostedWallpaper?.type === "image"),
+  );
+
+  const shouldPlayLiveVideo =
+    isLiveWallpaperActive &&
+    (!pauseVideoWhenPaused || isRunning || hideTimerCompletely);
+
+  // Preconnect to GitHub's CDN domains on mount to reduce TLS/stream latency
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const origins = [
+      "https://objects.githubusercontent.com",
+      "https://release-assets.githubusercontent.com",
+    ];
+    const links: HTMLLinkElement[] = [];
+    origins.forEach((href) => {
+      if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
+        const link = document.createElement("link");
+        link.rel = "preconnect";
+        link.href = href;
+        document.head.appendChild(link);
+        links.push(link);
+      }
+    });
+    return () => {
+      links.forEach((l) => l.remove());
+    };
+  }, []);
+
+  // Pre-resolve active hosted wallpaper directly to its signed CDN URL
+
+  useEffect(() => {
+    if (customBgUrl || !activeHostedWallpaper) {
+      setResolvedWallpaperUrl(null);
+      setHostedBgReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHostedBgReady(false);
+    lastWallpaperRetryRef.current = 0;
+
+    resolveDirectMediaAsset(activeHostedWallpaper.mediaKey).then((asset) => {
+      if (!cancelled) {
+        setResolvedWallpaperUrl(asset.url);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customBgUrl, activeHostedWallpaper]);
+
+  // Clear extracted still palette when switching away from still wallpaper
+
+  useEffect(() => {
+    if (!isStillWallpaperActive) {
+      setStillAdaptivePalette(null);
+    }
+  }, [isStillWallpaperActive]);
+
+  // Attempt CORS color extraction for hosted still wallpaper (local uploads extract onLoad)
+
+  useEffect(() => {
+    if (
+      customBgUrl ||
+      activeHostedWallpaper?.type !== "image" ||
+      !resolvedWallpaperUrl
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const probe = new Image();
+    probe.crossOrigin = "anonymous";
+    probe.onload = () => {
+      if (cancelled) return;
+      const palette = extractPaletteFromImageElement(probe);
+      if (palette) setStillAdaptivePalette(palette);
+    };
+    probe.onerror = () => {};
+    probe.src = resolvedWallpaperUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [customBgUrl, activeHostedWallpaper, resolvedWallpaperUrl]);
+
+  // Battery-efficient live wallpaper control: pause on tab switch OR when timer is paused
+
+  useEffect(() => {
+    const syncVideoPlayback = () => {
+      const vid = bgVideoRef.current;
+      if (!vid) return;
+      if (document.hidden || !shouldPlayLiveVideo) {
+        if (!vid.paused) vid.pause();
+      } else {
+        vid.play().catch(() => {});
+      }
+    };
+
+    syncVideoPlayback();
+    document.addEventListener("visibilitychange", syncVideoPlayback);
+    return () =>
+      document.removeEventListener("visibilitychange", syncVideoPlayback);
+  }, [shouldPlayLiveVideo, resolvedWallpaperUrl, customBgUrl]);
+
+  // Pre-warm the selected hosted audio track's signed URL
+
+  useEffect(() => {
+    const curated = CURATED_AMBIENT_TRACKS.find((t) => t.id === ambientSound);
+    if (curated) {
+      resolveDirectMediaAsset(curated.mediaKey).catch(() => {});
+    }
+  }, [ambientSound]);
+
+  // Stop ambient preview automatically when settings close or timer begins
+
+  useEffect(() => {
+    if (!settingsOpen || isRunning) {
+      setPreviewAmbient(false);
+    }
+  }, [settingsOpen, isRunning]);
+
+  // Cleanup uploaded blob URLs, chime playback, and audio decoder on unmount
+
+  useEffect(() => {
+    return () => {
+      stopActiveChimeAudio();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (customAmbientAudioRef.current) {
+        customAmbientAudioRef.current.pause();
+        customAmbientAudioRef.current.removeAttribute("src");
+        customAmbientAudioRef.current.load();
+        customAmbientAudioRef.current = null;
+      }
+      if (customBgUrlRef.current) URL.revokeObjectURL(customBgUrlRef.current);
+      if (customAmbientUrlRef.current) {
+        URL.revokeObjectURL(customAmbientUrlRef.current);
+      }
+      if (customChimeUrlRef.current) {
+        URL.revokeObjectURL(customChimeUrlRef.current);
+      }
+    };
+  }, []);
+
+  // Fullscreen chrome hiding + bulletproof transparent task input override
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -774,6 +1465,30 @@ export default function PomodoroClient() {
         margin: 0 !important;
         max-width: 100vw !important;
       }
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"],
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]:hover,
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]:focus,
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]:active,
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]:-webkit-autofill {
+        appearance: none !important;
+        -webkit-appearance: none !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        background-image: none !important;
+        border: 0 none transparent !important;
+        box-shadow: 0 0 0 1000px transparent inset !important;
+        -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+        outline: none !important;
+        color: var(--pomo-text) !important;
+        -webkit-text-fill-color: var(--pomo-text) !important;
+        caret-color: var(--pomo-text) !important;
+        transition: background-color 99999s ease-in-out 0s !important;
+      }
+      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]::placeholder {
+        color: var(--pomo-muted) !important;
+        opacity: 0.9 !important;
+        -webkit-text-fill-color: var(--pomo-muted) !important;
+      }
     `;
     document.head.appendChild(styleEl);
 
@@ -785,22 +1500,40 @@ export default function PomodoroClient() {
     };
   }, []);
 
-
+  // Sync browser fullscreen state when exiting via Esc
 
   useEffect(() => {
-    setNowDate(new Date());
-    const clockTimer = setInterval(() => {
-      setNowDate(new Date());
-    }, 1000);
+    if (typeof document === "undefined") return;
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", handleFsChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", handleFsChange);
+  }, []);
+
+  const handleMidnightRollover = useCallback((newDay: string) => {
+    statsDateRef.current = newDay;
+    setCompletedSessionsToday(0);
+    setTotalFocusMinutesToday(0);
+  }, []);
+
+  // Initial localStorage hydration + Supabase server tasks sync (safe one-time migration)
+
+  useEffect(() => {
+    const todayStr = format(new Date(), "yyyy-MM-dd");
+    statsDateRef.current = todayStr;
+
+    let cachedLocalTodos: TodoItem[] = [];
+    let cachedActiveTodoId: string | null = null;
 
     try {
-      const saved = JSON.parse(
-        localStorage.getItem("moonday_pomodoro_sanctuary_v1") || "null",
-      );
-      if (saved) {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      if (saved && typeof saved === "object") {
         if (typeof saved.focusMins === "number") {
           setFocusMins(saved.focusMins);
           setSecondsLeft(saved.focusMins * 60);
+          lastTickSecondRef.current = saved.focusMins * 60;
         }
         if (typeof saved.shortBreakMins === "number")
           setShortBreakMins(saved.shortBreakMins);
@@ -813,9 +1546,23 @@ export default function PomodoroClient() {
           setAutoStartBreaks(saved.autoStartBreaks);
         if (typeof saved.autoStartFocus === "boolean")
           setAutoStartFocus(saved.autoStartFocus);
-        if (saved.themeId) setThemeId(saved.themeId);
+        if (typeof saved.activePresetId === "string")
+          setActivePresetId(saved.activePresetId);
+        if (typeof saved.cyclePhaseSync === "boolean")
+          setCyclePhaseSync(saved.cyclePhaseSync);
+        if (typeof saved.themeId === "string") setThemeId(saved.themeId);
+        if (
+          typeof saved.hostedWallpaperId === "string" &&
+          VALID_HOSTED_WALLPAPER_IDS.includes(
+            saved.hostedWallpaperId as HostedWallpaperId,
+          )
+        ) {
+          setHostedWallpaperId(saved.hostedWallpaperId as HostedWallpaperId);
+        }
         if (typeof saved.bgDimPct === "number") setBgDimPct(saved.bgDimPct);
         if (typeof saved.bgBlurPx === "number") setBgBlurPx(saved.bgBlurPx);
+        if (typeof saved.pauseVideoWhenPaused === "boolean")
+          setPauseVideoWhenPaused(saved.pauseVideoWhenPaused);
         if (saved.fontStyle) setFontStyle(saved.fontStyle);
         if (saved.visualStyle) setVisualStyle(saved.visualStyle);
         if (typeof saved.use24HourClock === "boolean")
@@ -824,28 +1571,196 @@ export default function PomodoroClient() {
           setShowClockSeconds(saved.showClockSeconds);
         if (typeof saved.showClockDate === "boolean")
           setShowClockDate(saved.showClockDate);
-        if (saved.chimeTone) setChimeTone(saved.chimeTone);
+        if (saved.chimeTone && saved.chimeTone !== "custom_upload")
+          setChimeTone(saved.chimeTone);
         if (typeof saved.chimeVolume === "number")
           setChimeVolume(saved.chimeVolume);
-        if (Array.isArray(saved.todos)) setTodos(saved.todos);
-        if (typeof saved.completedSessionsToday === "number")
-          setCompletedSessionsToday(saved.completedSessionsToday);
-        if (typeof saved.totalFocusMinutesToday === "number")
-          setTotalFocusMinutesToday(saved.totalFocusMinutesToday);
+        if (typeof saved.webPushEnabled === "boolean")
+          setWebPushEnabled(saved.webPushEnabled);
+        if (
+          typeof saved.ambientSound === "string" &&
+          VALID_PERSISTABLE_AMBIENT_IDS.includes(
+            saved.ambientSound as AmbientSoundId,
+          )
+        ) {
+          setAmbientSound(saved.ambientSound as AmbientSoundId);
+        }
+        if (typeof saved.ambientVolume === "number")
+          setAmbientVolume(saved.ambientVolume);
+        if (typeof saved.pauseAmbientOnBreak === "boolean")
+          setPauseAmbientOnBreak(saved.pauseAmbientOnBreak);
+        if (typeof saved.tickSoundEnabled === "boolean")
+          setTickSoundEnabled(saved.tickSoundEnabled);
+        if (typeof saved.breathGuideOnBreak === "boolean")
+          setBreathGuideOnBreak(saved.breathGuideOnBreak);
+        if (
+          saved.idleDisplayMode === "off" ||
+          saved.idleDisplayMode === "fade" ||
+          saved.idleDisplayMode === "hide"
+        ) {
+          setIdleDisplayMode(saved.idleDisplayMode);
+        } else if (saved.autoHideUiIdle === true) {
+          setIdleDisplayMode("fade");
+        }
+        if (typeof saved.strictFocusLock === "boolean")
+          setStrictFocusLock(saved.strictFocusLock);
+        if (typeof saved.showEstPomodoros === "boolean")
+          setShowEstPomodoros(saved.showEstPomodoros);
+        if (typeof saved.tabTitleCountdown === "boolean")
+          setTabTitleCountdown(saved.tabTitleCountdown);
+        if (Array.isArray(saved.todos)) {
+          cachedLocalTodos = saved.todos;
+          setTodos(saved.todos);
+        }
+        if (
+          typeof saved.activeTodoId === "string" ||
+          saved.activeTodoId === null
+        ) {
+          cachedActiveTodoId = saved.activeTodoId;
+          setActiveTodoId(saved.activeTodoId);
+        }
+
+        if (saved.statsDate === todayStr) {
+          if (typeof saved.completedSessionsToday === "number")
+            setCompletedSessionsToday(saved.completedSessionsToday);
+          if (typeof saved.totalFocusMinutesToday === "number")
+            setTotalFocusMinutesToday(saved.totalFocusMinutesToday);
+        }
       }
     } catch {}
 
-    return () => clearInterval(clockTimer);
-  }, []);
+    hasHydratedRef.current = true;
 
+    let cancelled = false;
+    async function loadServerTasks() {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
 
+        if (cancelled) return;
+        if (!user) {
+          setTaskSyncState("local");
+          return;
+        }
+        setUserId(user.id);
+
+        const migrationKey = `moonday_pomo_tasks_migrated_${user.id}`;
+        let alreadyMigrated = false;
+        try {
+          alreadyMigrated = localStorage.getItem(migrationKey) === "1";
+        } catch {}
+
+        const { data, error } = await supabase
+          .from("pomodoro_tasks")
+          .select(
+            "id, user_id, text, completed, est_pomodoros, completed_pomodoros, is_active, sort_order",
+          )
+          .eq("user_id", user.id)
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: true });
+
+        if (cancelled) return;
+
+        if (error) {
+          setTaskSyncState("local");
+          return;
+        }
+
+        const rows = (data || []) as DbPomodoroTask[];
+        if (rows.length > 0) {
+          const mapped: TodoItem[] = rows.map((r) => ({
+            id: r.id,
+            text: r.text,
+            completed: r.completed,
+            estPomodoros: r.est_pomodoros,
+            completedPomodoros: r.completed_pomodoros,
+          }));
+          const pinned =
+            rows.find((r) => r.is_active && !r.completed) ||
+            rows.find((r) => !r.completed) ||
+            null;
+          setTodos(mapped);
+          setActiveTodoId(pinned ? pinned.id : null);
+          try {
+            localStorage.setItem(migrationKey, "1");
+          } catch {}
+          setTaskSyncState("synced");
+          return;
+        }
+
+        // Only migrate local tasks once per user (prevents resurrecting tasks deleted on another device)
+
+        if (!alreadyMigrated && cachedLocalTodos.length > 0) {
+          const migrated: TodoItem[] = [];
+          const idMap = new Map<string, string>();
+          cachedLocalTodos.forEach((t) => {
+            const newId = isValidUuid(t.id) ? t.id : createTaskUuid();
+            idMap.set(t.id, newId);
+            migrated.push({ ...t, id: newId });
+          });
+
+          const nextActiveId =
+            (cachedActiveTodoId && idMap.get(cachedActiveTodoId)) ||
+            migrated.find((t) => !t.completed)?.id ||
+            null;
+
+          setTodos(migrated);
+          setActiveTodoId(nextActiveId);
+
+          const payload = migrated.map((t, idx) => ({
+            id: t.id,
+            user_id: user.id,
+            text: t.text,
+            completed: t.completed,
+            est_pomodoros: t.estPomodoros,
+            completed_pomodoros: t.completedPomodoros,
+            is_active: t.id === nextActiveId,
+            sort_order: idx,
+          }));
+
+          const { error: insertErr } = await supabase
+            .from("pomodoro_tasks")
+            .insert(payload);
+
+          if (!cancelled) {
+            if (!insertErr) {
+              try {
+                localStorage.setItem(migrationKey, "1");
+              } catch {}
+              setTaskSyncState("synced");
+            } else {
+              setTaskSyncState("local");
+            }
+          }
+        } else {
+          setTodos([]);
+          setActiveTodoId(null);
+          try {
+            localStorage.setItem(migrationKey, "1");
+          } catch {}
+          setTaskSyncState("synced");
+        }
+      } catch {
+        if (!cancelled) setTaskSyncState("local");
+      }
+    }
+
+    loadServerTasks();
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase]);
+
+  // Persist all preferences & local fallback cache safely after hydration
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!hasHydratedRef.current || typeof window === "undefined") return;
     try {
       localStorage.setItem(
-        "moonday_pomodoro_sanctuary_v1",
+        STORAGE_KEY,
         JSON.stringify({
+          statsDate: statsDateRef.current,
           focusMins,
           shortBreakMins,
           longBreakMins,
@@ -853,9 +1768,13 @@ export default function PomodoroClient() {
           dailyGoal,
           autoStartBreaks,
           autoStartFocus,
+          activePresetId,
+          cyclePhaseSync,
           themeId,
+          hostedWallpaperId,
           bgDimPct,
           bgBlurPx,
+          pauseVideoWhenPaused,
           fontStyle,
           visualStyle,
           use24HourClock,
@@ -863,13 +1782,23 @@ export default function PomodoroClient() {
           showClockDate,
           chimeTone,
           chimeVolume,
+          webPushEnabled,
+          ambientSound,
+          ambientVolume,
+          pauseAmbientOnBreak,
+          tickSoundEnabled,
+          breathGuideOnBreak,
+          idleDisplayMode,
+          strictFocusLock,
+          showEstPomodoros,
+          tabTitleCountdown,
           todos,
+          activeTodoId,
           completedSessionsToday,
           totalFocusMinutesToday,
         }),
       );
     } catch {}
-
   }, [
     focusMins,
     shortBreakMins,
@@ -878,9 +1807,13 @@ export default function PomodoroClient() {
     dailyGoal,
     autoStartBreaks,
     autoStartFocus,
+    activePresetId,
+    cyclePhaseSync,
     themeId,
+    hostedWallpaperId,
     bgDimPct,
     bgBlurPx,
+    pauseVideoWhenPaused,
     fontStyle,
     visualStyle,
     use24HourClock,
@@ -888,80 +1821,238 @@ export default function PomodoroClient() {
     showClockDate,
     chimeTone,
     chimeVolume,
+    webPushEnabled,
+    ambientSound,
+    ambientVolume,
+    pauseAmbientOnBreak,
+    tickSoundEnabled,
+    breathGuideOnBreak,
+    idleDisplayMode,
+    strictFocusLock,
+    showEstPomodoros,
+    tabTitleCountdown,
     todos,
+    activeTodoId,
     completedSessionsToday,
     totalFocusMinutesToday,
   ]);
 
-
+  // Idle detection for Fade on Idle and Hide on Idle modes
 
   useEffect(() => {
-    if (!autoHideUiIdle || !isRunning || settingsOpen) {
+    if (idleDisplayMode === "off" || settingsOpen || hideTimerCompletely) {
       setIsUserIdle(false);
       return;
     }
-    let timeout: NodeJS.Timeout;
+
+    let timeout: ReturnType<typeof setTimeout>;
     const resetIdle = () => {
       setIsUserIdle(false);
       clearTimeout(timeout);
       timeout = setTimeout(() => setIsUserIdle(true), 4500);
     };
+
     resetIdle();
-    window.addEventListener("mousemove", resetIdle);
-    window.addEventListener("keydown", resetIdle);
+    const events: Array<keyof WindowEventMap> = [
+      "mousemove",
+      "mousedown",
+      "keydown",
+      "touchstart",
+      "wheel",
+    ];
+    events.forEach((evt) =>
+      window.addEventListener(evt, resetIdle, { passive: true }),
+    );
     return () => {
       clearTimeout(timeout);
-      window.removeEventListener("mousemove", resetIdle);
-      window.removeEventListener("keydown", resetIdle);
+      events.forEach((evt) => window.removeEventListener(evt, resetIdle));
     };
-  }, [autoHideUiIdle, isRunning, settingsOpen]);
+  }, [idleDisplayMode, settingsOpen, hideTimerCompletely]);
 
+  // 1. Glitch-free, low-latency ambient audio controller (proactive URL expiry refresh)
+  
   useEffect(() => {
+    const reqId = ++audioReqIdRef.current;
+
     if (synthAmbientCtxRef.current) {
       synthAmbientCtxRef.current.close().catch(() => {});
       synthAmbientCtxRef.current = null;
-    }
-    if (customAmbientAudioRef.current) {
-      customAmbientAudioRef.current.pause();
+      synthAmbientGainRef.current = null;
     }
 
     const shouldPlay =
       ambientSound !== "none" &&
-      isRunning &&
-      !(pauseAmbientOnBreak && mode !== "focus");
+      (previewAmbient ||
+        (isRunning && !(pauseAmbientOnBreak && mode !== "focus")));
 
-    if (!shouldPlay) return;
-
-    if (ambientSound === "custom_audio" && customAmbientUrl) {
-      try {
-        if (!customAmbientAudioRef.current) {
-          customAmbientAudioRef.current = new Audio(customAmbientUrl);
-          customAmbientAudioRef.current.loop = true;
-        } else if (customAmbientAudioRef.current.src !== customAmbientUrl) {
-          customAmbientAudioRef.current.src = customAmbientUrl;
-          customAmbientAudioRef.current.loop = true;
-        }
-        customAmbientAudioRef.current.volume = Math.max(
-          0.02,
-          Math.min(1, ambientVolume / 100),
-        );
-        customAmbientAudioRef.current.play().catch(() => {});
-      } catch {}
+    if (!shouldPlay) {
+      if (customAmbientAudioRef.current) {
+        customAmbientAudioRef.current.pause();
+      }
+      setAmbientStreamStatus("idle");
       return;
     }
 
+    const curatedTrack = CURATED_AMBIENT_TRACKS.find(
+      (t) => t.id === ambientSound,
+    );
+
+    if (curatedTrack || ambientSound === "custom_audio") {
+      if (ambientSound === "custom_audio" && !customAmbientUrl) {
+        setAmbientStreamStatus("error");
+        showToast(
+          "Audio Track Not Ready",
+          "Select or upload an audio file to play this track.",
+          4500,
+        );
+        return;
+      }
+
+      const audio = customAmbientAudioRef.current || new Audio();
+      customAmbientAudioRef.current = audio;
+
+      let cleanupListeners: (() => void) | null = null;
+      let retryCount = 0;
+
+      const startStream = async (forceRefresh = false, resumeAt = 0) => {
+        const trackKey = curatedTrack
+          ? `curated:${curatedTrack.id}`
+          : `custom:${customAmbientUrl}`;
+
+        const currentExpiresAt = Number(audio.dataset.expiresAt || "0");
+        const isExpired =
+          Boolean(curatedTrack) &&
+          currentExpiresAt > 0 &&
+          Date.now() >= currentExpiresAt - 5_000;
+
+        const isSameValidTrack =
+          !forceRefresh &&
+          !isExpired &&
+          audio.dataset.trackKey === trackKey &&
+          Boolean(audio.src);
+
+        let seekPosition = resumeAt;
+        if (!isSameValidTrack) {
+          if (
+            isExpired &&
+            audio.dataset.trackKey === trackKey &&
+            resumeAt === 0
+          ) {
+            seekPosition = audio.currentTime || 0;
+          }
+
+          const resolved = curatedTrack
+            ? await resolveDirectMediaAsset(
+                curatedTrack.mediaKey,
+                forceRefresh || isExpired,
+              )
+            : { url: customAmbientUrl as string, expiresAt: 0 };
+
+          if (audioReqIdRef.current !== reqId) return;
+
+          audio.pause();
+          audio.preload = "auto";
+          audio.loop = true;
+          audio.src = resolved.url;
+          audio.dataset.trackKey = trackKey;
+          audio.dataset.expiresAt = String(resolved.expiresAt);
+          audio.load();
+        }
+
+        if (audioReqIdRef.current !== reqId) return;
+
+        audio.volume = Math.max(0.02, Math.min(1, ambientVolume / 100));
+
+        const onWaiting = () => {
+          if (audioReqIdRef.current === reqId) {
+            setAmbientStreamStatus("buffering");
+          }
+        };
+        const onPlaying = () => {
+          if (audioReqIdRef.current === reqId) {
+            retryCount = 0;
+            setAmbientStreamStatus("playing");
+          }
+        };
+        const onLoadedMetadata = () => {
+          if (audioReqIdRef.current !== reqId) return;
+          if (
+            seekPosition > 0 &&
+            Number.isFinite(audio.duration) &&
+            seekPosition < audio.duration - 1
+          ) {
+            audio.currentTime = seekPosition;
+            seekPosition = 0;
+          }
+        };
+        const onError = () => {
+          if (audioReqIdRef.current !== reqId) return;
+          if (curatedTrack && retryCount < 2) {
+            retryCount += 1;
+            const savedPos = audio.currentTime || 0;
+            cleanupListeners?.();
+            startStream(true, savedPos);
+            return;
+          }
+          setAmbientStreamStatus("error");
+          showToast(
+            "Audio Stream Interrupted",
+            "Could not load the ambient track. Check your asset ID in .env.local or your connection.",
+            4500,
+          );
+        };
+
+        audio.addEventListener("waiting", onWaiting);
+        audio.addEventListener("playing", onPlaying);
+        audio.addEventListener("loadedmetadata", onLoadedMetadata);
+        audio.addEventListener("error", onError);
+
+        cleanupListeners = () => {
+          audio.removeEventListener("waiting", onWaiting);
+          audio.removeEventListener("playing", onPlaying);
+          audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+          audio.removeEventListener("error", onError);
+        };
+
+        if (audio.paused) {
+          setAmbientStreamStatus("buffering");
+        }
+
+        audio.play().catch((err: unknown) => {
+          if (audioReqIdRef.current !== reqId) return;
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          setAmbientStreamStatus("idle");
+        });
+      };
+
+      startStream(false, 0);
+
+      return () => {
+        cleanupListeners?.();
+        audio.pause();
+      };
+    }
+
+    // Procedural Web Audio soundscapes
+
+    if (customAmbientAudioRef.current) {
+      customAmbientAudioRef.current.pause();
+    }
+    setAmbientStreamStatus("playing");
 
     try {
       const AudioCtx =
         window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       const ctx: AudioContext = new AudioCtx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
       synthAmbientCtxRef.current = ctx;
 
       const masterGain = ctx.createGain();
       const vol = Math.max(0.01, Math.min(1, ambientVolume / 100)) * 0.16;
       masterGain.gain.setValueAtTime(vol, ctx.currentTime);
       masterGain.connect(ctx.destination);
+      synthAmbientGainRef.current = masterGain;
 
       if (ambientSound === "binaural_432" || ambientSound === "warm_drone") {
         const osc1 = ctx.createOscillator();
@@ -1028,56 +2119,79 @@ export default function PomodoroClient() {
       if (synthAmbientCtxRef.current) {
         synthAmbientCtxRef.current.close().catch(() => {});
         synthAmbientCtxRef.current = null;
+        synthAmbientGainRef.current = null;
       }
-      if (customAmbientAudioRef.current) {
-        customAmbientAudioRef.current.pause();
-      }
+      setAmbientStreamStatus("idle");
     };
+    
+    
   }, [
     ambientSound,
     customAmbientUrl,
-    ambientVolume,
     isRunning,
     mode,
     pauseAmbientOnBreak,
+    previewAmbient,
+    showToast,
   ]);
 
-  const totalModeSeconds = useMemo(() => {
+  // 2. Smooth live ambient volume adjustment
+
+  useEffect(() => {
+    if (customAmbientAudioRef.current) {
+      customAmbientAudioRef.current.volume = Math.max(
+        0.02,
+        Math.min(1, ambientVolume / 100),
+      );
+    }
+    if (synthAmbientGainRef.current && synthAmbientCtxRef.current) {
+      const target = Math.max(0.01, Math.min(1, ambientVolume / 100)) * 0.16;
+      synthAmbientGainRef.current.gain.setTargetAtTime(
+        target,
+        synthAmbientCtxRef.current.currentTime,
+        0.05,
+      );
+    }
+  }, [ambientVolume]);
+
+  const activeTaskObj = useMemo(
+    () =>
+      todos.find((t) => t.id === activeTodoId && !t.completed) ||
+      todos.find((t) => !t.completed) ||
+      null,
+    [todos, activeTodoId],
+  );
+
+  const baseModeSeconds = useMemo(() => {
     if (mode === "focus") return focusMins * 60;
     if (mode === "shortBreak") return shortBreakMins * 60;
     return longBreakMins * 60;
   }, [mode, focusMins, shortBreakMins, longBreakMins]);
 
+  const totalModeSeconds = baseModeSeconds + extraSecondsAdded;
+
   const switchMode = useCallback(
     (nextMode: TimerMode, autoRun = false) => {
-      setMode(nextMode);
       const nextSecs =
         nextMode === "focus"
           ? focusMins * 60
           : nextMode === "shortBreak"
             ? shortBreakMins * 60
             : longBreakMins * 60;
-      setSecondsLeft(nextSecs);
-      setIsRunning(autoRun);
 
-      if (autoRun && webPushEnabled) {
-        const label =
-          nextMode === "focus"
-            ? "Focus Session Complete"
-            : "Break Complete • Ready to Focus";
-        subscribeAndSyncWebPush(
-          Date.now() + nextSecs * 1000,
-          label,
-          nextMode === "focus"
-            ? `Great work! Your ${focusMins}-minute focus block has finished.`
-            : "Your break has finished. Step back into your focus flow.",
-        );
+      setMode(nextMode);
+      setExtraSecondsAdded(0);
+      setSecondsLeft(nextSecs);
+      completedLockRef.current = false;
+      lastTickSecondRef.current = nextSecs;
+      endTimeRef.current = autoRun ? Date.now() + nextSecs * 1000 : null;
+      setIsRunning(autoRun);
+      if (autoRun) {
+        setSessionEpoch((e) => e + 1);
       }
     },
-    [focusMins, shortBreakMins, longBreakMins, webPushEnabled],
+    [focusMins, shortBreakMins, longBreakMins],
   );
-
-
 
   const dispatchPhaseCompletionAlert = useCallback(
     async (completedMode: TimerMode) => {
@@ -1087,24 +2201,23 @@ export default function PomodoroClient() {
         completedMode === "focus"
           ? "Focus Session Complete!"
           : "Break Time Finished";
-      const activeTask = todos.find((t) => t.id === activeTodoId);
       const body =
         completedMode === "focus"
-          ? activeTask
-            ? `Completed focus block on "${activeTask.text}". Time to breathe and recharge.`
-            : `You completed a ${focusMins}-minute focus block. Time for a restorative break.`
+          ? activeTaskObj
+            ? `Completed focus block on "${activeTaskObj.text}". Time to breathe and recharge.`
+            : `You completed a ${Math.round((focusMins * 60 + extraSecondsAdded) / 60)}-minute focus block. Time for a restorative break.`
           : "Your break is complete. Ready to begin your next focus session.";
 
-      setLiveToast({ title, body });
-      setTimeout(() => setLiveToast(null), 6500);
+      showToast(title, body, 6500);
 
       if (
         webPushEnabled &&
         typeof window !== "undefined" &&
-        "Notification" in window
+        "Notification" in window &&
+        Notification.permission === "granted"
       ) {
-        if (Notification.permission === "granted") {
-          fetch("/api/push", {
+        try {
+          const res = await fetch("/api/push", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -1112,7 +2225,14 @@ export default function PomodoroClient() {
               title,
               body,
             }),
-          }).catch(() => {});
+          });
+          if (!res.ok) {
+            new Notification(title, { body });
+          }
+        } catch {
+          try {
+            new Notification(title, { body });
+          } catch {}
         }
       }
     },
@@ -1120,71 +2240,114 @@ export default function PomodoroClient() {
       chimeTone,
       chimeVolume,
       customChimeUrl,
-      todos,
-      activeTodoId,
+      activeTaskObj,
       focusMins,
+      extraSecondsAdded,
       webPushEnabled,
+      showToast,
     ],
   );
 
-
+  // Wall-clock drift-free countdown loop
 
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isRunning) {
+      endTimeRef.current = null;
+      return;
+    }
+
+    if (!endTimeRef.current) {
+      endTimeRef.current = Date.now() + secondsLeft * 1000;
+      lastTickSecondRef.current = secondsLeft;
+    }
 
     const timer = setInterval(() => {
-      if (tickSoundEnabled) {
-        playSoftMechanicalTick();
-      }
+      if (!endTimeRef.current) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((endTimeRef.current - Date.now()) / 1000),
+      );
 
-      setSecondsLeft((prev) => {
-        if (prev > 1) return prev - 1;
-
-        dispatchPhaseCompletionAlert(mode);
-
-        if (mode === "focus") {
-          const nextCount = completedSessionsToday + 1;
-          setCompletedSessionsToday(nextCount);
-          setTotalFocusMinutesToday((m) => m + focusMins);
-
-          if (activeTodoId) {
-            setTodos((list) =>
-              list.map((t) =>
-                t.id === activeTodoId
-                  ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
-                  : t,
-              ),
-            );
-          }
-
-          const isLong = nextCount % Math.max(1, longBreakInterval) === 0;
-          const nextBreakMode: TimerMode = isLong ? "longBreak" : "shortBreak";
-          setTimeout(() => switchMode(nextBreakMode, autoStartBreaks), 50);
-        } else {
-          setTimeout(() => switchMode("focus", autoStartFocus), 50);
+      if (remaining !== lastTickSecondRef.current) {
+        lastTickSecondRef.current = remaining;
+        if (tickSoundEnabledRef.current && remaining > 0) {
+          playSoftMechanicalTick();
         }
-
-        return 0;
-      });
-    }, 1000);
-
-
+        setSecondsLeft(remaining);
+      }
+    }, 250);
 
     return () => clearInterval(timer);
+ 
+
+  }, [isRunning, sessionEpoch]);
+
+  // Phase completion handler 
+
+  useEffect(() => {
+    if (!isRunning || secondsLeft > 0 || completedLockRef.current) return;
+    completedLockRef.current = true;
+    endTimeRef.current = null;
+
+    dispatchPhaseCompletionAlert(mode);
+
+    if (mode === "focus") {
+      const earnedMins = Math.max(
+        1,
+        Math.round((focusMins * 60 + extraSecondsAdded) / 60),
+      );
+      const nextCount = completedSessionsToday + 1;
+      setCompletedSessionsToday(nextCount);
+      setTotalFocusMinutesToday((m) => m + earnedMins);
+
+      if (activeTaskObj?.id) {
+        const targetId = activeTaskObj.id;
+        const nextCompletedPoms = activeTaskObj.completedPomodoros + 1;
+        setTodos((list) =>
+          list.map((t) =>
+            t.id === targetId
+              ? { ...t, completedPomodoros: nextCompletedPoms }
+              : t,
+          ),
+        );
+
+        if (userId && isValidUuid(targetId)) {
+          setTaskSyncState("saving");
+          supabase
+            .from("pomodoro_tasks")
+            .update({ completed_pomodoros: nextCompletedPoms })
+            .eq("id", targetId)
+            .eq("user_id", userId)
+            .then(({ error }) => {
+              setTaskSyncState(error ? "local" : "synced");
+            });
+        }
+      }
+
+      const isLong = nextCount % Math.max(1, longBreakInterval) === 0;
+      const nextBreakMode: TimerMode = isLong ? "longBreak" : "shortBreak";
+      switchMode(nextBreakMode, autoStartBreaks);
+    } else {
+      switchMode("focus", autoStartFocus);
+    }
   }, [
     isRunning,
+    secondsLeft,
     mode,
-    tickSoundEnabled,
-    completedSessionsToday,
     focusMins,
+    extraSecondsAdded,
+    completedSessionsToday,
+    activeTaskObj,
     longBreakInterval,
     autoStartBreaks,
     autoStartFocus,
-    activeTodoId,
     dispatchPhaseCompletionAlert,
     switchMode,
+    userId,
+    supabase,
   ]);
 
+  // Tab title live countdown
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -1204,108 +2367,325 @@ export default function PomodoroClient() {
     document.title = `${timeFormatted} • ${modeLabel} | MoonDay`;
   }, [secondsLeft, mode, tabTitleCountdown]);
 
-  const handleToggleStart = async () => {
+  const showStrictLockToast = useCallback(() => {
+    showToast(
+      "Strict Focus Lock Active",
+      "Disable Strict Focus Lock in Settings if you need to pause, reset, or switch phases mid-session.",
+      3500,
+    );
+  }, [showToast]);
+
+  const handleToggleStart = useCallback(async () => {
+    getSharedAudioContext();
+
     if (isRunning && strictFocusLock && mode === "focus") {
-      setLiveToast({
-        title: "Strict Focus Lock Active",
-        body: "Disable Strict Focus Lock in Settings (⚙️) if you need to pause mid-session.",
-      });
-      setTimeout(() => setLiveToast(null), 3500);
+      showStrictLockToast();
       return;
     }
 
-    const nextRun = !isRunning;
-    setIsRunning(nextRun);
-
-    if (nextRun && webPushEnabled && typeof window !== "undefined") {
-      if ("Notification" in window && Notification.permission === "default") {
-        await Notification.requestPermission();
+    if (!isRunning) {
+      const startSecs = secondsLeft > 0 ? secondsLeft : baseModeSeconds;
+      if (secondsLeft <= 0) {
+        setSecondsLeft(startSecs);
       }
-      const label =
-        mode === "focus"
-          ? "Focus Session Complete!"
-          : "Break Finished • Ready to Focus";
-      subscribeAndSyncWebPush(
-        Date.now() + secondsLeft * 1000,
-        label,
-        mode === "focus"
-          ? `Your ${focusMins}-minute Pomodoro focus session is complete.`
-          : "Your break has finished.",
-      );
+      completedLockRef.current = false;
+      lastTickSecondRef.current = startSecs;
+      endTimeRef.current = Date.now() + startSecs * 1000;
+      setPreviewAmbient(false);
+      setIsRunning(true);
+      setSessionEpoch((e) => e + 1);
+
+      if (webPushEnabled && typeof window !== "undefined") {
+        if ("Notification" in window && Notification.permission === "default") {
+          try {
+            await Notification.requestPermission();
+          } catch {}
+        }
+        ensureWebPushSubscription();
+      }
+    } else {
+      if (endTimeRef.current) {
+        const exactRemaining = Math.max(
+          0,
+          Math.ceil((endTimeRef.current - Date.now()) / 1000),
+        );
+        setSecondsLeft(exactRemaining);
+        lastTickSecondRef.current = exactRemaining;
+      }
+      endTimeRef.current = null;
+      setIsRunning(false);
     }
-  };
+  }, [
+    isRunning,
+    strictFocusLock,
+    mode,
+    secondsLeft,
+    baseModeSeconds,
+    webPushEnabled,
+    showStrictLockToast,
+  ]);
 
-
-  const handleResetTimer = () => {
-    if (isRunning && strictFocusLock && mode === "focus") return;
+  const handleResetTimer = useCallback(() => {
+    if (isRunning && strictFocusLock && mode === "focus") {
+      showStrictLockToast();
+      return;
+    }
+    endTimeRef.current = null;
+    completedLockRef.current = false;
     setIsRunning(false);
-    setSecondsLeft(totalModeSeconds);
-  };
+    setExtraSecondsAdded(0);
+    setSecondsLeft(baseModeSeconds);
+    lastTickSecondRef.current = baseModeSeconds;
+  }, [isRunning, strictFocusLock, mode, baseModeSeconds, showStrictLockToast]);
 
-  const handleSkipPhase = () => {
-    if (isRunning && strictFocusLock && mode === "focus") return;
+  const handleSkipPhase = useCallback(() => {
+    if (isRunning && strictFocusLock && mode === "focus") {
+      showStrictLockToast();
+      return;
+    }
     if (mode === "focus") {
       switchMode("shortBreak", false);
     } else {
       switchMode("focus", false);
     }
-  };
+  }, [isRunning, strictFocusLock, mode, switchMode, showStrictLockToast]);
 
-  const handleBoostFiveMinutes = () => {
-    setSecondsLeft((prev) => prev + 5 * 60);
-  };
+  const handleBoostFiveMinutes = useCallback(() => {
+    const boost = 5 * 60;
+    setExtraSecondsAdded((prev) => prev + boost);
+    setSecondsLeft((prev) => {
+      const next = prev + boost;
+      lastTickSecondRef.current = next;
+      return next;
+    });
+    if (endTimeRef.current) {
+      endTimeRef.current += boost * 1000;
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === "undefined") return;
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // Stable global keyboard handler
+
+  const shortcutHandlersRef = useRef({
+    settingsOpen,
+    hideTimerCompletely,
+    handleToggleStart,
+    handleResetTimer,
+    toggleFullscreen,
+  });
+
+  useEffect(() => {
+    shortcutHandlersRef.current = {
+      settingsOpen,
+      hideTimerCompletely,
+      handleToggleStart,
+      handleResetTimer,
+      toggleFullscreen,
+    };
+  }, [
+    settingsOpen,
+    hideTimerCompletely,
+    handleToggleStart,
+    handleResetTimer,
+    toggleFullscreen,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const {
+        settingsOpen: modalOpen,
+        hideTimerCompletely: wallpaperOnly,
+        handleToggleStart: toggleStart,
+        handleResetTimer: resetTimer,
+        toggleFullscreen: toggleFs,
+      } = shortcutHandlersRef.current;
+
+      if (e.key === "Escape") {
+        if (modalOpen) {
+          e.preventDefault();
+          setSettingsOpen(false);
+          return;
+        }
+        if (wallpaperOnly) {
+          e.preventDefault();
+          setHideTimerCompletely(false);
+          return;
+        }
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (modalOpen) return;
 
       if (e.code === "Space") {
         e.preventDefault();
-        handleToggleStart();
+        toggleStart();
       } else if (e.key === "r" || e.key === "R") {
-        handleResetTimer();
+        e.preventDefault();
+        resetTimer();
       } else if (e.key === "s" || e.key === "S") {
-        setSettingsOpen((o) => !o);
+        e.preventDefault();
+        setSettingsOpen(true);
       } else if (e.key === "f" || e.key === "F") {
-        toggleFullscreen();
+        e.preventDefault();
+        toggleFs();
+      } else if (e.key === "h" || e.key === "H") {
+        e.preventDefault();
+        setHideTimerCompletely((v) => !v);
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, []);
 
-  const handleAddTodo = (e: React.FormEvent) => {
+  // ============================================================================
+  // SERVER-SYNCED FOCUS TASKS CRUD 
+  // ============================================================================
+
+  const handleAddTodo = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newTodoText.trim();
     if (!clean) return;
+
+    const shouldPin = !activeTaskObj;
     const item: TodoItem = {
-      id: `todo-${Date.now()}`,
+      id: createTaskUuid(),
       text: clean,
       completed: false,
       estPomodoros: 1,
       completedPomodoros: 0,
     };
+
+    const nextOrder = todos.length;
     setTodos((prev) => [...prev, item]);
-    if (!activeTodoId) setActiveTodoId(item.id);
+    if (shouldPin) setActiveTodoId(item.id);
     setNewTodoText("");
+
+    if (userId) {
+      setTaskSyncState("saving");
+      const { error } = await supabase.from("pomodoro_tasks").insert({
+        id: item.id,
+        user_id: userId,
+        text: item.text,
+        completed: false,
+        est_pomodoros: item.estPomodoros,
+        completed_pomodoros: 0,
+        is_active: shouldPin,
+        sort_order: nextOrder,
+      });
+      setTaskSyncState(error ? "local" : "synced");
+    }
   };
 
-  const toggleTodoCompleted = (id: string) => {
+  const toggleTodoCompleted = async (id: string) => {
+    const existing = todos.find((t) => t.id === id);
+    if (!existing) return;
+    const nextCompleted = !existing.completed;
+
     setTodos((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
+      prev.map((t) => (t.id === id ? { ...t, completed: nextCompleted } : t)),
     );
+
+    if (userId && isValidUuid(id)) {
+      setTaskSyncState("saving");
+      const { error } = await supabase
+        .from("pomodoro_tasks")
+        .update({ completed: nextCompleted })
+        .eq("id", id)
+        .eq("user_id", userId);
+      setTaskSyncState(error ? "local" : "synced");
+    }
   };
 
-  const deleteTodo = (id: string) => {
-    setTodos((prev) => prev.filter((t) => t.id !== id));
+  const handlePinTodo = async (id: string) => {
+    setActiveTodoId(id);
+
+    if (userId && isValidUuid(id)) {
+      setTaskSyncState("saving");
+      await supabase
+        .from("pomodoro_tasks")
+        .update({ is_active: false })
+        .eq("user_id", userId)
+        .eq("is_active", true)
+        .neq("id", id);
+
+      const { error } = await supabase
+        .from("pomodoro_tasks")
+        .update({ is_active: true })
+        .eq("id", id)
+        .eq("user_id", userId);
+      setTaskSyncState(error ? "local" : "synced");
+    }
+  };
+
+  const deleteTodo = async (id: string) => {
+    const remaining = todos.filter((t) => t.id !== id);
+    const nextOpen =
+      activeTodoId === id ? remaining.find((t) => !t.completed) || null : null;
+
+    setTodos(remaining);
+    if (activeTodoId === id) {
+      setActiveTodoId(nextOpen ? nextOpen.id : null);
+    }
+
+    if (userId && isValidUuid(id)) {
+      setTaskSyncState("saving");
+      const { error } = await supabase
+        .from("pomodoro_tasks")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", userId);
+
+      if (!error && nextOpen && isValidUuid(nextOpen.id)) {
+        await supabase
+          .from("pomodoro_tasks")
+          .update({ is_active: true })
+          .eq("id", nextOpen.id)
+          .eq("user_id", userId);
+      }
+      setTaskSyncState(error ? "local" : "synced");
+    }
+  };
+
+  const handleClearCompletedTodos = async () => {
+    setTodos((prev) => prev.filter((t) => !t.completed));
+
+    if (userId) {
+      setTaskSyncState("saving");
+      const { error } = await supabase
+        .from("pomodoro_tasks")
+        .delete()
+        .eq("user_id", userId)
+        .eq("completed", true);
+      setTaskSyncState(error ? "local" : "synced");
+    }
   };
 
   const handleTxtTodoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       const content = String(ev.target?.result || "");
       const lines = content
         .split(/\r?\n/)
@@ -1314,7 +2694,7 @@ export default function PomodoroClient() {
 
       if (lines.length === 0) return;
 
-      const imported: TodoItem[] = lines.map((rawLine, idx) => {
+      const imported: TodoItem[] = lines.map((rawLine) => {
         const isDone =
           rawLine.startsWith("[x]") ||
           rawLine.startsWith("[X]") ||
@@ -1323,7 +2703,7 @@ export default function PomodoroClient() {
           .replace(/^(\[x\]|\[X\]|\[\s?\]|[-*•✓]|\d+\.)\s*/i, "")
           .trim();
         return {
-          id: `txt-${Date.now()}-${idx}`,
+          id: createTaskUuid(),
           text: cleanText || rawLine,
           completed: isDone,
           estPomodoros: 1,
@@ -1331,12 +2711,35 @@ export default function PomodoroClient() {
         };
       });
 
+      const baseOrder = todos.length;
+      const firstOpen = !activeTaskObj
+        ? imported.find((t) => !t.completed) || null
+        : null;
+
       setTodos((prev) => [...prev, ...imported]);
-      setLiveToast({
-        title: "To-Do List Imported",
-        body: `Added ${imported.length} tasks from ${file.name}.`,
-      });
-      setTimeout(() => setLiveToast(null), 4000);
+      if (firstOpen) setActiveTodoId(firstOpen.id);
+
+      if (userId) {
+        setTaskSyncState("saving");
+        const payload = imported.map((t, idx) => ({
+          id: t.id,
+          user_id: userId,
+          text: t.text,
+          completed: t.completed,
+          est_pomodoros: t.estPomodoros,
+          completed_pomodoros: t.completedPomodoros,
+          is_active: firstOpen ? t.id === firstOpen.id : false,
+          sort_order: baseOrder + idx,
+        }));
+        const { error } = await supabase.from("pomodoro_tasks").insert(payload);
+        setTaskSyncState(error ? "local" : "synced");
+      }
+
+      showToast(
+        "To-Do List Imported",
+        `Added ${imported.length} tasks from ${file.name}.`,
+        4000,
+      );
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -1347,71 +2750,248 @@ export default function PomodoroClient() {
       (t) =>
         `${t.completed ? "[x]" : "[ ]"} ${t.text} (${t.completedPomodoros}/${t.estPomodoros} pomodoros)`,
     );
-    const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/plain;charset=utf-8",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `moonday-tasks-${format(new Date(), "yyyy-MM-dd")}.txt`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (customBgUrlRef.current) {
+      URL.revokeObjectURL(customBgUrlRef.current);
+    }
     const url = URL.createObjectURL(file);
+    customBgUrlRef.current = url;
     setCustomBgType(file.type.startsWith("video/") ? "video" : "image");
     setCustomBgUrl(url);
     e.target.value = "";
   };
 
+  const handleClearCustomBg = () => {
+    if (customBgUrlRef.current) {
+      URL.revokeObjectURL(customBgUrlRef.current);
+      customBgUrlRef.current = null;
+    }
+    setCustomBgUrl(null);
+    setStillAdaptivePalette(null);
+  };
 
   const handleAmbientAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (customAmbientUrlRef.current) {
+      URL.revokeObjectURL(customAmbientUrlRef.current);
+    }
     const url = URL.createObjectURL(file);
+    customAmbientUrlRef.current = url;
     setCustomAmbientUrl(url);
     setCustomAmbientName(file.name);
     setAmbientSound("custom_audio");
+    if (!isRunning) {
+      setPreviewAmbient(true);
+    }
     e.target.value = "";
   };
 
   const handleChimeAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (customChimeUrlRef.current) {
+      URL.revokeObjectURL(customChimeUrlRef.current);
+    }
     const url = URL.createObjectURL(file);
+    customChimeUrlRef.current = url;
     setCustomChimeUrl(url);
+    setCustomChimeName(file.name);
     setChimeTone("custom_upload");
     playSoftChime("custom_upload", chimeVolume, url);
     e.target.value = "";
   };
 
+  // ============================================================================
+  // EYE-COMFORT LIQUID GLASS SURFACE SYSTEM 
+  // ============================================================================
 
-  const toggleFullscreen = () => {
-    if (typeof document === "undefined") return;
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
+  const activeSurface = useMemo(() => {
+    // 1. Live Wallpaper -> Crystal-Clear Dynamic Apple Liquid Glass
+    if (isLiveWallpaperActive) {
+      const glassAccent = activeTheme.isDark
+        ? activeTheme.accentHex
+        : "#e8a5bc";
+      const playingBoost = shouldPlayLiveVideo;
+      return {
+        isGlass: true,
+        isDark: true,
+        accentHex: glassAccent,
+        textColor: "#ffffff",
+        mutedColor: "rgba(255, 255, 255, 0.76)",
+        modalBg: "rgba(18, 18, 24, 0.8)",
+        cardStyle: {
+          background: playingBoost
+            ? "linear-gradient(150deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.08) 100%)"
+            : "linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.025) 50%, rgba(255, 255, 255, 0.06) 100%)",
+          backdropFilter: "blur(20px) saturate(210%) brightness(1.04)",
+          WebkitBackdropFilter: "blur(20px) saturate(210%) brightness(1.04)",
+          border: "1px solid rgba(255, 255, 255, 0.26)",
+          boxShadow:
+            "0 24px 64px -14px rgba(0, 0, 0, 0.45), inset 0 1.5px 1px rgba(255, 255, 255, 0.44), inset 1px 0 1px rgba(255, 255, 255, 0.16), inset 0 -1px 1px rgba(0, 0, 0, 0.28)",
+          isolation: "isolate",
+        } as React.CSSProperties,
+        pillStyle: {
+          background:
+            "linear-gradient(150deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.09) 100%)",
+          backdropFilter: "blur(18px) saturate(200%) brightness(1.03)",
+          WebkitBackdropFilter: "blur(18px) saturate(200%) brightness(1.03)",
+          border: "1px solid rgba(255, 255, 255, 0.26)",
+          boxShadow:
+            "0 12px 32px -6px rgba(0, 0, 0, 0.34), inset 0 1px 1px rgba(255, 255, 255, 0.44), inset 0 -1px 1px rgba(0, 0, 0, 0.2)",
+          color: "#ffffff",
+          isolation: "isolate",
+        } as React.CSSProperties,
+        inputBoxBg: "rgba(255, 255, 255, 0.07)",
+        inputBoxBorder: "rgba(255, 255, 255, 0.24)",
+        subtleBg: "rgba(255, 255, 255, 0.07)",
+        subtleBorder: "rgba(255, 255, 255, 0.2)",
+        rootBackground: "#09080b",
+      };
     }
-  };
 
-  const activeTheme = useMemo(
-    () =>
-      ILLUSTRATED_THEMES.find((t) => t.id === themeId) || ILLUSTRATED_THEMES[0],
-    [themeId],
-  );
+    // 2. Still Wallpaper 
 
-  const activeTaskObj = useMemo(
-    () =>
-      todos.find((t) => t.id === activeTodoId && !t.completed) ||
-      todos.find((t) => !t.completed) ||
-      null,
-    [todos, activeTodoId],
-  );
+    if (isStillWallpaperActive && stillAdaptivePalette) {
+      const [tr, tg, tb] = stillAdaptivePalette.tintRgb;
+      const alphaTop = stillAdaptivePalette.isDark ? 0.38 : 0.62;
+      const alphaMid = stillAdaptivePalette.isDark ? 0.22 : 0.46;
+      const filterStr = stillAdaptivePalette.isDark
+        ? "blur(20px) saturate(190%)"
+        : "blur(20px) saturate(135%) brightness(0.95)";
+      const pillFilterStr = stillAdaptivePalette.isDark
+        ? "blur(18px) saturate(185%)"
+        : "blur(18px) saturate(130%) brightness(0.95)";
+      return {
+        isGlass: true,
+        isDark: stillAdaptivePalette.isDark,
+        accentHex: stillAdaptivePalette.accentHex,
+        textColor: stillAdaptivePalette.textColor,
+        mutedColor: stillAdaptivePalette.mutedColor,
+        modalBg: stillAdaptivePalette.modalBg,
+        cardStyle: {
+          background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 52%, rgba(${tr}, ${tg}, ${tb}, ${alphaTop - 0.06}) 100%)`,
+          backdropFilter: filterStr,
+          WebkitBackdropFilter: filterStr,
+          border: `1px solid ${stillAdaptivePalette.borderColor}`,
+          boxShadow: stillAdaptivePalette.isDark
+            ? "0 24px 60px -14px rgba(0, 0, 0, 0.42), inset 0 1.5px 1px rgba(255, 255, 255, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.22)"
+            : "0 18px 46px -14px rgba(25, 20, 22, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.38), inset 0 -1px 1px rgba(25, 20, 22, 0.08)",
+          isolation: "isolate",
+        } as React.CSSProperties,
+        pillStyle: {
+          background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop + 0.04}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 100%)`,
+          backdropFilter: pillFilterStr,
+          WebkitBackdropFilter: pillFilterStr,
+          border: `1px solid ${stillAdaptivePalette.borderColor}`,
+          boxShadow: stillAdaptivePalette.isDark
+            ? "0 10px 28px rgba(0, 0, 0, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.34)"
+            : "0 10px 26px rgba(25, 20, 22, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.36)",
+          color: stillAdaptivePalette.textColor,
+          isolation: "isolate",
+        } as React.CSSProperties,
+        inputBoxBg: stillAdaptivePalette.isDark
+          ? "rgba(255, 255, 255, 0.08)"
+          : "rgba(33, 27, 30, 0.065)",
+        inputBoxBorder: stillAdaptivePalette.borderColor,
+        subtleBg: stillAdaptivePalette.isDark
+          ? "rgba(255, 255, 255, 0.08)"
+          : "rgba(33, 27, 30, 0.055)",
+        subtleBorder: stillAdaptivePalette.borderColor,
+        rootBackground: stillAdaptivePalette.baseHex,
+      };
+    }
 
+    // 3. Illustrated Sanctuary Theme 
+
+    const borderCol = activeTheme.isDark
+      ? "rgba(255, 255, 255, 0.2)"
+      : "rgba(38, 28, 32, 0.14)";
+    const cardFilter = activeTheme.isDark
+      ? "blur(20px) saturate(180%)"
+      : "blur(20px) saturate(130%) brightness(0.96)";
+    const pillFilter = activeTheme.isDark
+      ? "blur(18px) saturate(180%)"
+      : "blur(18px) saturate(125%) brightness(0.96)";
+
+    return {
+      isGlass: true,
+      isDark: activeTheme.isDark,
+      accentHex: activeTheme.accentHex,
+      textColor: activeTheme.textColor,
+      mutedColor: activeTheme.mutedColor,
+      modalBg: activeTheme.modalBg,
+      cardStyle: {
+        background: activeTheme.cardBg,
+        backdropFilter: cardFilter,
+        WebkitBackdropFilter: cardFilter,
+        border: `1px solid ${borderCol}`,
+        boxShadow: activeTheme.isDark
+          ? "0 24px 64px -14px rgba(0, 0, 0, 0.42), inset 0 1.5px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 1px rgba(0, 0, 0, 0.24)"
+          : "0 18px 46px -14px rgba(38, 28, 32, 0.15), inset 0 1px 1px rgba(255, 255, 255, 0.36), inset 0 -1px 1px rgba(38, 28, 32, 0.07)",
+        isolation: "isolate",
+      } as React.CSSProperties,
+      pillStyle: {
+        background: activeTheme.cardBg,
+        backdropFilter: pillFilter,
+        WebkitBackdropFilter: pillFilter,
+        border: `1px solid ${borderCol}`,
+        boxShadow: activeTheme.isDark
+          ? "0 10px 28px rgba(0, 0, 0, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.28)"
+          : "0 10px 26px rgba(38, 28, 32, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.34)",
+        color: activeTheme.textColor,
+        isolation: "isolate",
+      } as React.CSSProperties,
+      inputBoxBg: activeTheme.isDark
+        ? "rgba(255, 255, 255, 0.08)"
+        : "rgba(38, 28, 32, 0.06)",
+      inputBoxBorder: activeTheme.isDark
+        ? "rgba(255, 255, 255, 0.18)"
+        : "rgba(38, 28, 32, 0.14)",
+      subtleBg: activeTheme.isDark
+        ? "rgba(255, 255, 255, 0.07)"
+        : "rgba(38, 28, 32, 0.055)",
+      subtleBorder: activeTheme.isDark
+        ? "rgba(255, 255, 255, 0.15)"
+        : "rgba(38, 28, 32, 0.11)",
+      rootBackground: isStillWallpaperActive
+        ? "#0b090c"
+        : activeTheme.bgGradient,
+    };
+  }, [
+    isLiveWallpaperActive,
+    isStillWallpaperActive,
+    stillAdaptivePalette,
+    shouldPlayLiveVideo,
+    activeTheme,
+  ]);
+
+  
+  useEffect(() => {
+    const el = taskInputElRef.current;
+    if (!el) return;
+    el.style.setProperty("background", "transparent", "important");
+    el.style.setProperty("background-color", "transparent", "important");
+    el.style.setProperty("background-image", "none", "important");
+    el.style.setProperty("border", "none", "important");
+    el.style.setProperty("box-shadow", "none", "important");
+    el.style.setProperty("color", activeSurface.textColor, "important");
+  }, [activeSurface.textColor, activeSurface.isDark]);
 
   const progressRatio = useMemo(() => {
     const total = Math.max(1, totalModeSeconds);
@@ -1424,24 +3004,6 @@ export default function PomodoroClient() {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
-
-  const formattedClockTime = useMemo(() => {
-    if (!nowDate) return "--:--";
-    const pattern = use24HourClock
-      ? showClockSeconds
-        ? "HH:mm:ss"
-        : "HH:mm"
-      : showClockSeconds
-        ? "h:mm:ss a"
-        : "h:mm a";
-    return format(nowDate, pattern);
-  }, [nowDate, use24HourClock, showClockSeconds]);
-
-  const formattedClockDate = useMemo(() => {
-    if (!nowDate) return "";
-    return format(nowDate, "EEEE • MMMM d");
-  }, [nowDate]);
-
   const timerFontFamily =
     fontStyle === "serif"
       ? "'Georgia', 'Cambria', 'Times New Roman', serif"
@@ -1449,15 +3011,21 @@ export default function PomodoroClient() {
         ? "'JetBrains Mono', 'Fira Code', monospace"
         : "'Inter', system-ui, sans-serif";
 
-        
   const radius = 148;
   const center = 170;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - progressRatio * circumference;
-  const pearlAngleRad = (progressRatio * 360 - 90) * (Math.PI / 180);
-  const pearlX = center + radius * Math.cos(pearlAngleRad);
-  const pearlY = center + radius * Math.sin(pearlAngleRad);
 
+  const blurOverscanPx = bgBlurPx > 0 ? bgBlurPx * 2 + 12 : 0;
+
+
+  const uiVisibilityClass = hideTimerCompletely
+    ? "opacity-0 pointer-events-none"
+    : isUserIdle && idleDisplayMode === "hide"
+      ? "opacity-0 pointer-events-none"
+      : isUserIdle && idleDisplayMode === "fade"
+        ? "opacity-20 hover:opacity-100"
+        : "opacity-100";
 
   const renderToggle = (
     checked: boolean,
@@ -1472,11 +3040,11 @@ export default function PomodoroClient() {
       onClick={onToggle}
       style={
         checked
-          ? { backgroundColor: activeTheme.accentHex }
+          ? { backgroundColor: activeSurface.accentHex }
           : {
-              backgroundColor: activeTheme.isDark
-                ? "rgba(255,255,255,0.14)"
-                : "rgba(0,0,0,0.14)",
+              backgroundColor: activeSurface.isDark
+                ? "rgba(255,255,255,0.16)"
+                : "rgba(38,28,32,0.18)",
             }
       }
       className="w-11 h-6 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0"
@@ -1491,98 +3059,145 @@ export default function PomodoroClient() {
 
   return (
     <div
-      style={{
-        background: activeTheme.bgGradient,
-        color: activeTheme.textColor,
-      }}
-      className="fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto overflow-x-hidden select-none transition-colors duration-700 flex flex-col justify-between"
+      id="moonday-pomo-root"
+      style={
+        {
+          background: activeSurface.rootBackground,
+          color: activeSurface.textColor,
+          "--pomo-text": activeSurface.textColor,
+          "--pomo-muted": activeSurface.mutedColor,
+        } as React.CSSProperties
+      }
+      className="fixed inset-0 z-[60] w-screen h-screen overflow-y-auto overflow-x-hidden select-none transition-colors duration-700 flex flex-col justify-between"
     >
-      <div
-        className="fixed inset-0 pointer-events-none overflow-hidden z-0"
-        style={{
-          filter: bgBlurPx > 0 ? `blur(${bgBlurPx}px)` : undefined,
-        }}
-      >
-        {customBgUrl ? (
-          customBgType === "video" ? (
-            <video
-              src={customBgUrl}
-              autoPlay
-              loop
-              muted
-              playsInline
-              className="w-full h-full object-cover"
-            />
+      {/* BACKGROUND LAYER: OVERSCANNED BLUR WRAPPER PREVENTS EDGE VIGNETTE BLEED */}
+
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
+        <div
+          style={{
+            position: "absolute",
+            top: -blurOverscanPx,
+            right: -blurOverscanPx,
+            bottom: -blurOverscanPx,
+            left: -blurOverscanPx,
+            filter: bgBlurPx > 0 ? `blur(${bgBlurPx}px)` : undefined,
+            willChange: bgBlurPx > 0 ? "filter" : undefined,
+          }}
+        >
+          {customBgUrl ? (
+            customBgType === "video" ? (
+              <video
+                ref={bgVideoRef}
+                src={customBgUrl}
+                autoPlay={shouldPlayLiveVideo}
+                loop
+                muted
+                playsInline
+                preload="auto"
+                onLoadedData={(e) => {
+                  const vid = e.currentTarget;
+                  if (shouldPlayLiveVideo && !document.hidden) {
+                    vid.play().catch(() => {});
+                  } else {
+                    vid.pause();
+                  }
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <img
+                src={customBgUrl}
+                alt="Custom sanctuary background"
+                onLoad={(e) => {
+                  const palette = extractPaletteFromImageElement(
+                    e.currentTarget,
+                  );
+                  if (palette) setStillAdaptivePalette(palette);
+                }}
+                className="w-full h-full object-cover"
+              />
+            )
           ) : (
-            <img
-              src={customBgUrl}
-              alt="Custom sanctuary background"
-              className="w-full h-full object-cover"
-            />
-          )
-        ) : (
-          <svg
-            viewBox="0 0 1440 900"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            preserveAspectRatio="xMidYMid slice"
-            className="w-full h-full object-cover transition-all duration-700"
-          >
-            <circle
-              cx="1140"
-              cy="195"
-              r="145"
-              fill={activeTheme.celestialColor}
-              fillOpacity="0.24"
-            />
-            <circle
-              cx="1140"
-              cy="195"
-              r="95"
-              fill={activeTheme.celestialColor}
-              fillOpacity="0.48"
-            />
-            <circle
-              cx="1140"
-              cy="195"
-              r="56"
-              fill={activeTheme.celestialColor}
-              fillOpacity="0.88"
-            />
+            <>
+              <IllustratedBackdrop theme={activeTheme} />
 
-            <path
-              d="M-100 420 C240 360, 520 450, 860 390 C1150 340, 1340 410, 1560 370 L1560 900 L-100 900 Z"
-              fill={activeTheme.horizonColors[0]}
-              fillOpacity="0.55"
-            />
-            <path
-              d="M-80 560 C220 470, 560 610, 920 510 C1180 440, 1360 530, 1540 490 L1540 900 L-80 900 Z"
-              fill={activeTheme.horizonColors[1]}
-              fillOpacity="0.74"
-            />
-            <path
-              d="M-60 690 C310 610, 680 730, 1080 640 C1280 595, 1410 660, 1520 645 L1520 900 L-60 900 Z"
-              fill={activeTheme.horizonColors[2]}
-              fillOpacity="0.9"
-            />
-
-            <g opacity="0.2" fill={activeTheme.accentHex}>
-              <path d="M0 900 C40 770, 130 690, 220 650 C150 740, 95 820, 75 900 Z" />
-              <path d="M40 900 C95 790, 185 735, 275 710 C200 785, 140 845, 115 900 Z" />
-              <path d="M1440 900 C1390 775, 1310 695, 1220 655 C1290 745, 1345 820, 1365 900 Z" />
-            </g>
-          </svg>
-        )}
+              {activeHostedWallpaper &&
+                resolvedWallpaperUrl &&
+                (activeHostedWallpaper.type === "video" ? (
+                  <video
+                    key={activeHostedWallpaper.id}
+                    ref={bgVideoRef}
+                    src={resolvedWallpaperUrl}
+                    autoPlay={shouldPlayLiveVideo}
+                    loop
+                    muted
+                    playsInline
+                    preload="auto"
+                    onLoadedData={(e) => {
+                      setHostedBgReady(true);
+                      const vid = e.currentTarget;
+                      if (shouldPlayLiveVideo && !document.hidden) {
+                        vid.play().catch(() => {});
+                      } else {
+                        vid.pause();
+                      }
+                    }}
+                    onError={() => {
+                      const now = Date.now();
+                      // Allow refreshing expired signed URLs during long sessions (max once per 15s)
+                      if (now - lastWallpaperRetryRef.current > 15_000) {
+                        lastWallpaperRetryRef.current = now;
+                        resolveDirectMediaAsset(
+                          activeHostedWallpaper.mediaKey,
+                          true,
+                        ).then((fresh) => {
+                          setResolvedWallpaperUrl(fresh.url);
+                        });
+                      } else {
+                        setHostedBgReady(false);
+                      }
+                    }}
+                    className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
+                      hostedBgReady ? "opacity-100" : "opacity-0"
+                    }`}
+                  />
+                ) : (
+                  <img
+                    key={activeHostedWallpaper.id}
+                    src={resolvedWallpaperUrl}
+                    alt={activeHostedWallpaper.label}
+                    onLoad={() => setHostedBgReady(true)}
+                    onError={() => {
+                      const now = Date.now();
+                      if (now - lastWallpaperRetryRef.current > 15_000) {
+                        lastWallpaperRetryRef.current = now;
+                        resolveDirectMediaAsset(
+                          activeHostedWallpaper.mediaKey,
+                          true,
+                        ).then((fresh) => {
+                          setResolvedWallpaperUrl(fresh.url);
+                        });
+                      } else {
+                        setHostedBgReady(false);
+                      }
+                    }}
+                    className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
+                      hostedBgReady ? "opacity-100" : "opacity-0"
+                    }`}
+                  />
+                ))}
+            </>
+          )}
+        </div>
 
         <div
           className="absolute inset-0 transition-opacity duration-300"
           style={{
-            backgroundColor: activeTheme.isDark ? "#090708" : "#2b2025",
+            backgroundColor: activeSurface.isDark ? "#090708" : "#1c1618",
             opacity: bgDimPct / 100,
           }}
         />
       </div>
-
 
       <input
         ref={txtInputRef}
@@ -1616,16 +3231,16 @@ export default function PomodoroClient() {
       {liveToast && (
         <div
           style={{
-            backgroundColor: activeTheme.cardBg,
-            borderColor: activeTheme.accentHex,
+            ...activeSurface.cardStyle,
+            border: `1.5px solid ${activeSurface.accentHex}`,
           }}
-          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-full max-w-[400px] backdrop-blur-2xl border-2 rounded-3xl p-4 shadow-2xl animate-in slide-in-from-top-5 duration-300"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-[75] w-full max-w-[400px] rounded-3xl p-4 animate-in slide-in-from-top-5 duration-300"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Bell
                 className="w-4 h-4 shrink-0"
-                style={{ color: activeTheme.accentHex }}
+                style={{ color: activeSurface.accentHex }}
               />
               <div>
                 <h4 className="text-[13.5px] font-bold leading-snug">
@@ -1633,7 +3248,7 @@ export default function PomodoroClient() {
                 </h4>
                 <p
                   className="text-[12px] mt-0.5 leading-relaxed"
-                  style={{ color: activeTheme.mutedColor }}
+                  style={{ color: activeSurface.mutedColor }}
                 >
                   {liveToast.body}
                 </p>
@@ -1642,6 +3257,7 @@ export default function PomodoroClient() {
             <button
               type="button"
               onClick={() => setLiveToast(null)}
+              aria-label="Dismiss notification"
               className="opacity-60 hover:opacity-100 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -1651,67 +3267,61 @@ export default function PomodoroClient() {
       )}
 
       {/* TOP BAR */}
-
+      
       <div
-        className={`relative z-20 w-full px-6 sm:px-10 pt-6 flex items-start justify-between transition-opacity duration-500 ${
-          isUserIdle ? "opacity-15 hover:opacity-100" : "opacity-100"
-        }`}
+        className={`relative z-20 w-full px-6 sm:px-10 pt-6 flex items-start justify-between transition-opacity duration-500 ${uiVisibilityClass}`}
       >
         <Link
           href="/"
-          style={{
-            backgroundColor: activeTheme.cardBg,
-            color: activeTheme.textColor,
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full backdrop-blur-xl border border-current/10 text-[12px] font-semibold opacity-75 hover:opacity-100 shadow-2xs transition-all"
+          style={activeSurface.pillStyle}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-semibold opacity-90 hover:opacity-100 transition-all"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Sanctuary</span>
         </Link>
 
-        <div
-          style={{ backgroundColor: activeTheme.cardBg }}
-          className="px-5 py-3 rounded-[24px] backdrop-blur-xl border border-current/10 text-right shadow-[0_8px_30px_rgba(0,0,0,0.06)]"
-        >
-          <div className="flex items-center justify-end gap-2">
-            <span
-              className="w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{ backgroundColor: activeTheme.accentHex }}
-            />
-            <div
-              style={{ fontFamily: timerFontFamily }}
-              className="text-[22px] sm:text-[26px] font-normal tracking-tight leading-none tabular-nums"
-            >
-              {formattedClockTime}
-            </div>
-          </div>
-          {showClockDate && (
-            <div
-              style={{ color: activeTheme.mutedColor }}
-              className="text-[10px] font-bold uppercase tracking-[0.18em] mt-1.5"
-            >
-              {formattedClockDate}
-            </div>
-          )}
-        </div>
+        <LiveClockBadge
+          use24HourClock={use24HourClock}
+          showClockSeconds={showClockSeconds}
+          showClockDate={showClockDate}
+          timerFontFamily={timerFontFamily}
+          accentHex={activeSurface.accentHex}
+          mutedColor={activeSurface.mutedColor}
+          isGlass={activeSurface.isGlass}
+          isDark={activeSurface.isDark}
+          surfaceStyle={activeSurface.pillStyle}
+          onMidnightRollover={handleMidnightRollover}
+        />
       </div>
 
       {/* CENTER TIMER & TASKS */}
 
-      <div className="relative z-20 flex-1 flex flex-col items-center justify-center px-4 py-4 max-w-[520px] w-full mx-auto space-y-6">
+      <div
+        className={`relative z-20 flex-1 flex flex-col items-center justify-center px-4 py-4 pb-24 max-w-[520px] w-full mx-auto space-y-6 transition-opacity duration-500 ${uiVisibilityClass}`}
+      >
         <div
-          style={{ backgroundColor: activeTheme.cardBg }}
-          className="w-full rounded-[44px] backdrop-blur-2xl border border-current/10 px-6 py-8 sm:px-10 sm:py-9 shadow-[0_24px_70px_rgba(0,0,0,0.09)] flex flex-col items-center text-center relative overflow-hidden"
+          style={activeSurface.cardStyle}
+          className="w-full rounded-[44px] px-6 py-8 sm:px-10 sm:py-9 flex flex-col items-center text-center relative overflow-hidden transition-colors duration-500"
         >
-          <div
-            className="w-56 h-56 rounded-full blur-3xl absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-25 transition-all duration-1000"
-            style={{ backgroundColor: activeTheme.accentHex }}
-          />
+          {/* Subtle Top Rim Highlight */}
+
+          {activeSurface.isGlass && (
+            <div
+              className="pointer-events-none absolute inset-x-10 top-0 h-px"
+              style={{
+                background: activeSurface.isDark
+                  ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.62), transparent)"
+                  : "linear-gradient(90deg, transparent, rgba(255,255,255,0.42), transparent)",
+              }}
+            />
+          )}
 
           <div
-            className={`relative z-10 inline-flex p-1 rounded-full bg-current/[0.04] border border-current/10 mb-5 transition-opacity duration-500 ${
-              isUserIdle ? "opacity-35 hover:opacity-100" : "opacity-100"
-            }`}
+            style={{
+              backgroundColor: activeSurface.subtleBg,
+              borderColor: activeSurface.subtleBorder,
+            }}
+            className="relative z-10 inline-flex p-1 rounded-full border mb-5"
           >
             {(
               [
@@ -1726,17 +3336,20 @@ export default function PomodoroClient() {
                   key={tab.id}
                   type="button"
                   onClick={() => {
-                    if (isRunning && strictFocusLock && mode === "focus")
+                    if (isRunning && strictFocusLock && mode === "focus") {
+                      showStrictLockToast();
                       return;
+                    }
                     switchMode(tab.id, false);
                   }}
                   style={
                     active
                       ? {
-                          backgroundColor: activeTheme.accentHex,
+                          backgroundColor: activeSurface.accentHex,
                           color: "#ffffff",
+                          boxShadow: "0 4px 14px rgba(0, 0, 0, 0.2)",
                         }
-                      : { color: activeTheme.mutedColor }
+                      : { color: activeSurface.mutedColor }
                   }
                   className="px-4 py-1.5 rounded-full text-[11.5px] font-bold tracking-wide transition-all cursor-pointer"
                 >
@@ -1748,12 +3361,16 @@ export default function PomodoroClient() {
 
           {activeTaskObj && (
             <div
-              style={{ color: activeTheme.mutedColor }}
-              className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-current/[0.04] border border-current/10 text-[11.5px] font-medium max-w-[340px] mb-2"
+              style={{
+                color: activeSurface.mutedColor,
+                backgroundColor: activeSurface.subtleBg,
+                borderColor: activeSurface.subtleBorder,
+              }}
+              className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[11.5px] font-medium max-w-[340px] mb-2"
             >
               <Target
                 className="w-3 h-3 shrink-0"
-                style={{ color: activeTheme.accentHex }}
+                style={{ color: activeSurface.accentHex }}
               />
               <span className="truncate">{activeTaskObj.text}</span>
             </div>
@@ -1767,7 +3384,7 @@ export default function PomodoroClient() {
                   cy={center}
                   r={radius + 14}
                   stroke="currentColor"
-                  strokeOpacity="0.07"
+                  strokeOpacity={activeSurface.isDark ? "0.14" : "0.12"}
                   strokeWidth="1"
                   strokeDasharray="3 6"
                   fill="none"
@@ -1777,7 +3394,7 @@ export default function PomodoroClient() {
                   cy={center}
                   r={radius}
                   stroke="currentColor"
-                  strokeOpacity="0.09"
+                  strokeOpacity={activeSurface.isDark ? "0.18" : "0.14"}
                   strokeWidth="5"
                   fill="none"
                 />
@@ -1785,34 +3402,49 @@ export default function PomodoroClient() {
                   cx={center}
                   cy={center}
                   r={radius}
-                  stroke={activeTheme.accentHex}
+                  stroke={activeSurface.accentHex}
                   strokeWidth="5.5"
                   strokeLinecap="round"
                   fill="none"
                   strokeDasharray={circumference}
                   strokeDashoffset={strokeDashoffset}
                   transform={`rotate(-90 ${center} ${center})`}
-                  className="transition-all duration-700"
+                  className={
+                    progressRatio > 0
+                      ? "transition-[stroke-dashoffset] duration-500 ease-linear"
+                      : ""
+                  }
                 />
-                <circle
-                  cx={pearlX}
-                  cy={pearlY}
-                  r="6.5"
-                  fill={activeTheme.accentHex}
-                  className="transition-all duration-700"
-                />
-                <circle
-                  cx={pearlX}
-                  cy={pearlY}
-                  r="3"
-                  fill="#ffffff"
-                  className="transition-all duration-700"
-                />
+                <g
+                  style={{
+                    transform: `rotate(${progressRatio * 360}deg)`,
+                    transformOrigin: `${center}px ${center}px`,
+                    willChange: "transform",
+                  }}
+                  className={
+                    progressRatio > 0
+                      ? "transition-transform duration-500 ease-linear"
+                      : ""
+                  }
+                >
+                  <circle
+                    cx={center}
+                    cy={center - radius}
+                    r="6.5"
+                    fill={activeSurface.accentHex}
+                  />
+                  <circle
+                    cx={center}
+                    cy={center - radius}
+                    r="3"
+                    fill="#ffffff"
+                  />
+                </g>
               </svg>
 
               <div className="absolute inset-0 flex flex-col items-center justify-center px-6">
                 <span
-                  style={{ color: activeTheme.accentHex }}
+                  style={{ color: activeSurface.accentHex }}
                   className="text-[10px] font-extrabold uppercase tracking-[0.22em] mb-1.5"
                 >
                   {mode === "focus"
@@ -1825,14 +3457,19 @@ export default function PomodoroClient() {
                 </span>
 
                 <div
-                  style={{ fontFamily: timerFontFamily }}
+                  style={{
+                    fontFamily: timerFontFamily,
+                    textShadow: activeSurface.isDark
+                      ? "0 2px 18px rgba(0, 0, 0, 0.38)"
+                      : undefined,
+                  }}
                   className="text-[64px] sm:text-[74px] font-normal tracking-tight leading-none tabular-nums"
                 >
                   {formatTimerDigits(secondsLeft)}
                 </div>
 
-                <div className="flex items-center gap-1.5 mt-4">
-                  {Array.from({ length: Math.min(10, dailyGoal) }).map(
+                <div className="flex flex-wrap items-center justify-center gap-1.5 mt-4 max-w-[190px]">
+                  {Array.from({ length: Math.min(16, dailyGoal) }).map(
                     (_, i) => {
                       const done = i < completedSessionsToday;
                       return (
@@ -1840,11 +3477,11 @@ export default function PomodoroClient() {
                           key={i}
                           style={
                             done
-                              ? { backgroundColor: activeTheme.accentHex }
+                              ? { backgroundColor: activeSurface.accentHex }
                               : undefined
                           }
                           className={`w-2 h-2 rounded-full transition-all ${
-                            done ? "scale-110 shadow-xs" : "bg-current/15"
+                            done ? "scale-110 shadow-xs" : "bg-current/20"
                           }`}
                         />
                       );
@@ -1856,7 +3493,7 @@ export default function PomodoroClient() {
           ) : (
             <div className="relative z-10 py-6 w-full space-y-4">
               <span
-                style={{ color: activeTheme.accentHex }}
+                style={{ color: activeSurface.accentHex }}
                 className="text-[10px] font-extrabold uppercase tracking-[0.22em] block"
               >
                 {mode === "focus"
@@ -1867,20 +3504,24 @@ export default function PomodoroClient() {
               </span>
 
               <div
-                style={{ fontFamily: timerFontFamily }}
+                style={{
+                  fontFamily: timerFontFamily,
+                  textShadow: activeSurface.isDark
+                    ? "0 2px 18px rgba(0, 0, 0, 0.38)"
+                    : undefined,
+                }}
                 className="text-[78px] sm:text-[92px] font-normal tracking-tight leading-none tabular-nums"
               >
                 {formatTimerDigits(secondsLeft)}
               </div>
 
-
               {visualStyle === "bar" && (
-                <div className="w-full max-w-[300px] mx-auto h-1.5 rounded-full bg-current/10 overflow-hidden">
+                <div className="w-full max-w-[300px] mx-auto h-1.5 rounded-full bg-current/15 overflow-hidden">
                   <div
                     className="h-full transition-all duration-500 rounded-full"
                     style={{
                       width: `${progressRatio * 100}%`,
-                      backgroundColor: activeTheme.accentHex,
+                      backgroundColor: activeSurface.accentHex,
                     }}
                   />
                 </div>
@@ -1888,12 +3529,18 @@ export default function PomodoroClient() {
             </div>
           )}
 
-          <div className="relative z-10 inline-flex items-center gap-2.5 p-1.5 rounded-full bg-current/[0.04] border border-current/10 mt-3">
+          <div
+            style={{
+              backgroundColor: activeSurface.subtleBg,
+              borderColor: activeSurface.subtleBorder,
+            }}
+            className="relative z-10 inline-flex items-center gap-2.5 p-1.5 rounded-full border mt-3"
+          >
             <button
               type="button"
               onClick={handleResetTimer}
               title="Reset Timer (R)"
-              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer transition-all"
+              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-all"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -1902,7 +3549,7 @@ export default function PomodoroClient() {
               type="button"
               onClick={handleToggleStart}
               style={{
-                backgroundColor: activeTheme.accentHex,
+                backgroundColor: activeSurface.accentHex,
                 color: "#ffffff",
               }}
               className="px-8 py-3 rounded-full text-[13.5px] font-bold tracking-wide flex items-center gap-2 shadow-md hover:brightness-105 cursor-pointer transition-all"
@@ -1915,7 +3562,9 @@ export default function PomodoroClient() {
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  <span>Start Focus</span>
+                  <span>
+                    {mode === "focus" ? "Start Focus" : "Start Break"}
+                  </span>
                 </>
               )}
             </button>
@@ -1924,7 +3573,7 @@ export default function PomodoroClient() {
               type="button"
               onClick={handleBoostFiveMinutes}
               title="Add 5 Minutes"
-              className="px-2.5 h-10 rounded-full hover:bg-current/10 text-[11px] font-bold opacity-75 hover:opacity-100 cursor-pointer transition-all tabular-nums"
+              className="px-2.5 h-10 rounded-full hover:bg-current/10 text-[11px] font-bold opacity-85 hover:opacity-100 cursor-pointer transition-all tabular-nums"
             >
               +5m
             </button>
@@ -1933,38 +3582,81 @@ export default function PomodoroClient() {
               type="button"
               onClick={handleSkipPhase}
               title="Skip to Next Phase"
-              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer transition-all"
+              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-all"
             >
               <SkipForward className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* TO-DO LIST */}
+        {/* TO-DO LIST (SERVER-SYNCED TO SUPABASE) */}
+
         <div
-          style={{ backgroundColor: activeTheme.cardBg }}
-          className="w-full rounded-[32px] backdrop-blur-2xl border border-current/10 p-5 sm:p-6 shadow-[0_14px_40px_rgba(0,0,0,0.06)] space-y-3.5"
+          style={activeSurface.cardStyle}
+          className="w-full rounded-[32px] p-5 sm:p-6 space-y-3.5 relative overflow-hidden transition-colors duration-500"
         >
-          <div className="flex items-center justify-between gap-2 px-1">
+          {activeSurface.isGlass && (
+            <div
+              className="pointer-events-none absolute inset-x-8 top-0 h-px"
+              style={{
+                background: activeSurface.isDark
+                  ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.56), transparent)"
+                  : "linear-gradient(90deg, transparent, rgba(255,255,255,0.38), transparent)",
+              }}
+            />
+          )}
+
+          <div className="relative z-10 flex items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-extrabold uppercase tracking-[0.18em]">
                 Focus Tasks
               </span>
               <span
-                style={{ color: activeTheme.mutedColor }}
+                style={{ color: activeSurface.mutedColor }}
                 className="text-[11px] font-semibold tabular-nums"
               >
                 {todos.filter((t) => t.completed).length} of {todos.length}
               </span>
+              <span
+                title={
+                  taskSyncState === "synced"
+                    ? "Tasks synced to server"
+                    : taskSyncState === "saving"
+                      ? "Syncing tasks to server..."
+                      : taskSyncState === "loading"
+                        ? "Loading saved tasks..."
+                        : "Saved locally (sign in or run SQL for server sync)"
+                }
+                style={{ color: activeSurface.mutedColor }}
+                className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-80"
+              >
+                {taskSyncState === "local" ? (
+                  <CloudOff className="w-3 h-3" />
+                ) : (
+                  <Cloud className="w-3 h-3" />
+                )}
+                <span className="hidden sm:inline">
+                  {taskSyncState === "synced"
+                    ? "Synced"
+                    : taskSyncState === "saving"
+                      ? "Saving..."
+                      : taskSyncState === "loading"
+                        ? "Syncing..."
+                        : "Local"}
+                </span>
+              </span>
             </div>
-
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => txtInputRef.current?.click()}
                 title="Upload a .txt file (one task per line)"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-current/[0.05] hover:bg-current/10 border border-current/10 text-[11px] font-bold opacity-85 hover:opacity-100 cursor-pointer transition-all"
+                style={{
+                  backgroundColor: activeSurface.subtleBg,
+                  borderColor: activeSurface.subtleBorder,
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hover:brightness-110 border text-[11px] font-bold opacity-90 hover:opacity-100 cursor-pointer transition-all"
               >
                 <Upload className="w-3 h-3" />
                 <span>Import .txt</span>
@@ -1973,10 +3665,8 @@ export default function PomodoroClient() {
               {todos.some((t) => t.completed) && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setTodos((prev) => prev.filter((t) => !t.completed))
-                  }
-                  className="text-[11px] font-semibold opacity-60 hover:opacity-100 cursor-pointer"
+                  onClick={handleClearCompletedTodos}
+                  className="text-[11px] font-semibold opacity-70 hover:opacity-100 cursor-pointer"
                 >
                   Clear Done
                 </button>
@@ -1984,35 +3674,63 @@ export default function PomodoroClient() {
             </div>
           </div>
 
-
           <form
             onSubmit={handleAddTodo}
-            className="flex items-center gap-2 p-1.5 pl-4 rounded-2xl bg-current/[0.04] border border-current/10 focus-within:border-current/25 transition-all"
+            style={{
+              backgroundColor: activeSurface.inputBoxBg,
+              borderColor: activeSurface.inputBoxBorder,
+            }}
+            className="relative z-10 flex items-center gap-2 p-1.5 pl-4 rounded-2xl border transition-colors"
           >
             <input
+              ref={(el) => {
+                taskInputElRef.current = el;
+                if (el) {
+                  el.style.setProperty(
+                    "background",
+                    "transparent",
+                    "important",
+                  );
+                  el.style.setProperty(
+                    "background-color",
+                    "transparent",
+                    "important",
+                  );
+                  el.style.setProperty("background-image", "none", "important");
+                  el.style.setProperty("border", "none", "important");
+                  el.style.setProperty("box-shadow", "none", "important");
+                  el.style.setProperty(
+                    "color",
+                    activeSurface.textColor,
+                    "important",
+                  );
+                }
+              }}
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               value={newTodoText}
               onChange={(e) => setNewTodoText(e.target.value)}
               placeholder="Write a focus task and press Enter..."
-              className="flex-1 bg-transparent text-[13px] outline-none placeholder:opacity-50"
+              className="pomo-task-input flex-1 min-w-0 py-1.5 text-[13px] outline-none"
             />
             <button
               type="submit"
               style={{
-                backgroundColor: activeTheme.accentHex,
+                backgroundColor: activeSurface.accentHex,
                 color: "#ffffff",
               }}
-              className="px-3.5 py-2 rounded-xl text-[11.5px] font-bold cursor-pointer shrink-0 flex items-center gap-1"
+              className="px-3.5 py-2 rounded-xl text-[11.5px] font-bold cursor-pointer shrink-0 flex items-center gap-1 shadow-xs hover:brightness-105 transition-all"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add</span>
             </button>
           </form>
 
-          <div className="space-y-1 max-h-[195px] overflow-y-auto pr-1">
+          <div className="relative z-10 space-y-1.5 max-h-[195px] overflow-y-auto pr-1">
             {todos.length === 0 ? (
               <p
-                style={{ color: activeTheme.mutedColor }}
+                style={{ color: activeSurface.mutedColor }}
                 className="text-[12px] text-center py-4"
               >
                 Your task queue is clear — type above or import a{" "}
@@ -2020,14 +3738,22 @@ export default function PomodoroClient() {
               </p>
             ) : (
               todos.map((todo) => {
-                const isPinned = activeTodoId === todo.id;
+                const isPinned = activeTaskObj?.id === todo.id;
                 return (
                   <div
                     key={todo.id}
+                    style={
+                      isPinned && !todo.completed
+                        ? {
+                            backgroundColor: activeSurface.subtleBg,
+                            borderColor: activeSurface.subtleBorder,
+                          }
+                        : undefined
+                    }
                     className={`px-3.5 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2.5 group ${
                       isPinned && !todo.completed
-                        ? "border-current/20 bg-current/[0.05]"
-                        : "border-transparent hover:bg-current/[0.04]"
+                        ? ""
+                        : "border-transparent hover:bg-current/[0.06]"
                     }`}
                   >
                     <button
@@ -2039,13 +3765,13 @@ export default function PomodoroClient() {
                         style={
                           todo.completed
                             ? {
-                                backgroundColor: activeTheme.accentHex,
-                                borderColor: activeTheme.accentHex,
+                                backgroundColor: activeSurface.accentHex,
+                                borderColor: activeSurface.accentHex,
                                 color: "#ffffff",
                               }
                             : undefined
                         }
-                        className="w-4 h-4 rounded-full border border-current/35 flex items-center justify-center shrink-0 transition-all"
+                        className="w-4 h-4 rounded-full border border-current/45 flex items-center justify-center shrink-0 transition-all"
                       >
                         {todo.completed && (
                           <Check className="w-2.5 h-2.5" strokeWidth={3} />
@@ -2053,7 +3779,7 @@ export default function PomodoroClient() {
                       </span>
                       <span
                         className={`text-[13.5px] font-medium truncate transition-all ${
-                          todo.completed ? "line-through opacity-40" : ""
+                          todo.completed ? "line-through opacity-45" : ""
                         }`}
                       >
                         {todo.text}
@@ -2064,14 +3790,17 @@ export default function PomodoroClient() {
                       {showEstPomodoros && (
                         <button
                           type="button"
-                          onClick={() => setActiveTodoId(todo.id)}
+                          onClick={() => handlePinTodo(todo.id)}
                           title="Pin as active focus task"
                           style={
                             isPinned && !todo.completed
-                              ? { color: activeTheme.accentHex }
-                              : undefined
+                              ? {
+                                  color: activeSurface.accentHex,
+                                  backgroundColor: activeSurface.subtleBg,
+                                }
+                              : { backgroundColor: activeSurface.subtleBg }
                           }
-                          className="px-2 py-0.5 rounded-md bg-current/[0.05] text-[10.5px] font-bold tabular-nums opacity-70 hover:opacity-100 cursor-pointer flex items-center gap-1"
+                          className="px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums opacity-85 hover:opacity-100 cursor-pointer flex items-center gap-1"
                         >
                           <Target className="w-2.5 h-2.5" />
                           <span>
@@ -2083,7 +3812,7 @@ export default function PomodoroClient() {
                         type="button"
                         onClick={() => deleteTodo(todo.id)}
                         aria-label="Delete task"
-                        className="opacity-0 group-hover:opacity-65 hover:!opacity-100 cursor-pointer p-1"
+                        className="opacity-65 sm:opacity-0 sm:group-hover:opacity-80 hover:!opacity-100 cursor-pointer p-1 transition-opacity"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -2096,18 +3825,103 @@ export default function PomodoroClient() {
         </div>
       </div>
 
-      {/* LOWER-RIGHT SETTINGS BUTTON */}
+      {/* LOWER-RIGHT FLOATING VISIBILITY & SETTINGS DOCK */}
 
-      <div className="fixed bottom-6 right-6 z-40">
+      <div
+        className={`fixed bottom-5 right-5 z-40 flex items-center gap-2 transition-opacity duration-500 ${
+          hideTimerCompletely
+            ? "opacity-50 hover:opacity-100"
+            : isUserIdle && idleDisplayMode !== "off"
+              ? "opacity-25 hover:opacity-100"
+              : "opacity-100"
+        }`}
+      >
+        {hideTimerCompletely ? (
+          <button
+            type="button"
+            onClick={() => setHideTimerCompletely(false)}
+            style={activeSurface.pillStyle}
+            title="Show Timer & Tasks (H / Esc)"
+            className="h-11 px-4 rounded-2xl flex items-center gap-2 text-[12px] font-bold hover:brightness-110 cursor-pointer transition-all"
+          >
+            <Eye className="w-4 h-4" />
+            <span>Show Timer</span>
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                setIdleDisplayMode((m) => (m === "fade" ? "off" : "fade"))
+              }
+              style={
+                idleDisplayMode === "fade"
+                  ? {
+                      ...activeSurface.pillStyle,
+                      background: activeSurface.accentHex,
+                      color: "#ffffff",
+                      border: `1px solid ${activeSurface.accentHex}`,
+                    }
+                  : activeSurface.pillStyle
+              }
+              title={
+                idleDisplayMode === "fade"
+                  ? "Fade Timer on Idle: ON"
+                  : "Fade Timer When Page Is Idle"
+              }
+              aria-pressed={idleDisplayMode === "fade"}
+              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+            >
+              <Sun className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Fade Idle</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setIdleDisplayMode((m) => (m === "hide" ? "off" : "hide"))
+              }
+              style={
+                idleDisplayMode === "hide"
+                  ? {
+                      ...activeSurface.pillStyle,
+                      background: activeSurface.accentHex,
+                      color: "#ffffff",
+                      border: `1px solid ${activeSurface.accentHex}`,
+                    }
+                  : activeSurface.pillStyle
+              }
+              title={
+                idleDisplayMode === "hide"
+                  ? "Hide Timer on Idle: ON (reappears on activity)"
+                  : "Hide Timer When Idle & Reappear When Active"
+              }
+              aria-pressed={idleDisplayMode === "hide"}
+              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+            >
+              <EyeOff className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Hide Idle</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHideTimerCompletely(true)}
+              style={activeSurface.pillStyle}
+              title="Hide Timer Completely — Show Wallpaper Only (H)"
+              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+            >
+              <Monitor className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Wallpaper</span>
+            </button>
+          </>
+        )}
+
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          style={{
-            backgroundColor: activeTheme.cardBg,
-            color: activeTheme.textColor,
-          }}
+          style={activeSurface.pillStyle}
           title="Open Sanctuary Settings (S)"
-          className="w-12 h-12 rounded-2xl backdrop-blur-2xl border border-current/15 shadow-xl flex items-center justify-center hover:scale-105 cursor-pointer transition-all"
+          className="w-11 h-11 rounded-2xl flex items-center justify-center hover:brightness-110 cursor-pointer transition-all"
         >
           <Settings className="w-5 h-5" />
         </button>
@@ -2120,14 +3934,21 @@ export default function PomodoroClient() {
           onClick={(e) => {
             if (e.target === e.currentTarget) setSettingsOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
         >
           <div
             style={{
-              backgroundColor: activeTheme.modalBg,
-              color: activeTheme.textColor,
+              backgroundColor: activeSurface.modalBg,
+              color: activeSurface.textColor,
+              backdropFilter: "blur(32px) saturate(160%)",
+              WebkitBackdropFilter: "blur(32px) saturate(160%)",
+              border: activeSurface.isDark
+                ? "1px solid rgba(255, 255, 255, 0.2)"
+                : "1px solid rgba(38, 28, 32, 0.16)",
+              boxShadow:
+                "0 28px 80px rgba(0, 0, 0, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.22)",
             }}
-            className="w-full max-w-[880px] h-[600px] max-h-[88vh] rounded-[36px] border border-current/15 shadow-2xl flex flex-col md:flex-row overflow-hidden"
+            className="w-full max-w-[880px] h-[600px] max-h-[88vh] rounded-[36px] flex flex-col md:flex-row overflow-hidden"
           >
             {/* SIDEBAR */}
 
@@ -2135,7 +3956,7 @@ export default function PomodoroClient() {
               <div className="space-y-5">
                 <div className="px-2">
                   <span
-                    style={{ color: activeTheme.accentHex }}
+                    style={{ color: activeSurface.accentHex }}
                     className="text-[10px] font-extrabold uppercase tracking-[0.2em] block"
                   >
                     Sanctuary Studio
@@ -2181,7 +4002,7 @@ export default function PomodoroClient() {
                         style={
                           active
                             ? {
-                                backgroundColor: activeTheme.accentHex,
+                                backgroundColor: activeSurface.accentHex,
                                 color: "#ffffff",
                               }
                             : undefined
@@ -2201,7 +4022,7 @@ export default function PomodoroClient() {
               </div>
 
               <div className="hidden md:flex items-center justify-between px-2 pt-4 border-t border-current/10 text-[11px] opacity-65">
-                <span>30 Studio Controls</span>
+                <span>Studio Controls</span>
                 <span>Auto-Saved</span>
               </div>
             </div>
@@ -2215,38 +4036,39 @@ export default function PomodoroClient() {
                     {settingsSection === "pacing" &&
                       "Focus Durations & Workflow Presets"}
                     {settingsSection === "scenes" &&
-                      "Illustrated Scenes & Custom Wallpaper"}
+                      "Live Wallpapers, Still Scenes & Themes"}
                     {settingsSection === "dial" &&
                       "Timer Dial, Typography & Top-Right Clock"}
                     {settingsSection === "ambient" &&
-                      "Ambient Focus Audio & MP3 Uploader"}
+                      "Studio Ambient Tracks & Soundscapes"}
                     {settingsSection === "chimes" &&
                       "Soft Notification Chimes & Background Push"}
                     {settingsSection === "zen" &&
                       "Task Queue (.txt), Zen Rules & Daily Stats"}
                   </h4>
                   <p
-                    style={{ color: activeTheme.mutedColor }}
+                    style={{ color: activeSurface.mutedColor }}
                     className="text-[12px]"
                   >
                     {settingsSection === "pacing" &&
                       "Customize your intervals or choose a 1-click workflow rhythm."}
                     {settingsSection === "scenes" &&
-                      "Select a soft multi-color illustration or upload your own wallpaper."}
+                      "Live wallpapers use Apple Liquid Glass; light themes use low-glare matte tones."}
                     {settingsSection === "dial" &&
                       "Tailor the center timer dial and top-right live clock."}
                     {settingsSection === "ambient" &&
-                      "Layer soothing rain, pink noise, or your own music while focusing."}
+                      "Stream your 4 private studio tracks, procedural audio, or upload your own."}
                     {settingsSection === "chimes" &&
-                      "Configure gentle completion chimes and closed-tab Web Push alerts."}
+                      "Configure gentle completion chimes and completion push alerts."}
                     {settingsSection === "zen" &&
-                      "Import tasks from .txt files, lock focus sessions, and inspect progress."}
+                      "Control idle fade/hide, server-synced tasks, focus lock, and daily stats."}
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(false)}
+                  aria-label="Close settings"
                   className="w-8 h-8 rounded-full bg-current/5 hover:bg-current/10 flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
@@ -2268,19 +4090,31 @@ export default function PomodoroClient() {
                               key={p.id}
                               type="button"
                               onClick={() => {
+                                if (
+                                  isRunning &&
+                                  strictFocusLock &&
+                                  mode === "focus"
+                                ) {
+                                  showStrictLockToast();
+                                  return;
+                                }
                                 setActivePresetId(p.id);
+                                setCyclePhaseSync(false);
                                 setFocusMins(p.focus);
                                 setShortBreakMins(p.short);
                                 setLongBreakMins(p.long);
+                                setExtraSecondsAdded(0);
                                 setSecondsLeft(p.focus * 60);
+                                lastTickSecondRef.current = p.focus * 60;
+                                endTimeRef.current = null;
                                 setMode("focus");
                                 setIsRunning(false);
                               }}
                               style={
                                 selected
                                   ? {
-                                      borderColor: activeTheme.accentHex,
-                                      backgroundColor: `${activeTheme.accentHex}15`,
+                                      borderColor: activeSurface.accentHex,
+                                      backgroundColor: `${activeSurface.accentHex}18`,
                                     }
                                   : undefined
                               }
@@ -2295,7 +4129,7 @@ export default function PomodoroClient() {
                                 </div>
                               </div>
                               <span
-                                style={{ color: activeTheme.accentHex }}
+                                style={{ color: activeSurface.accentHex }}
                                 className="text-[11.5px] font-extrabold tabular-nums shrink-0 ml-2"
                               >
                                 {p.focus}/{p.short}/{p.long}m
@@ -2316,9 +4150,13 @@ export default function PomodoroClient() {
                           max: 180,
                           step: 5,
                           onChange: (v: number) => {
+                            setActivePresetId("custom");
                             setFocusMins(v);
-                            if (mode === "focus" && !isRunning)
+                            if (mode === "focus" && !isRunning) {
+                              setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
+                              lastTickSecondRef.current = v * 60;
+                            }
                           },
                         },
                         {
@@ -2329,9 +4167,13 @@ export default function PomodoroClient() {
                           max: 60,
                           step: 1,
                           onChange: (v: number) => {
+                            setActivePresetId("custom");
                             setShortBreakMins(v);
-                            if (mode === "shortBreak" && !isRunning)
+                            if (mode === "shortBreak" && !isRunning) {
+                              setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
+                              lastTickSecondRef.current = v * 60;
+                            }
                           },
                         },
                         {
@@ -2342,9 +4184,13 @@ export default function PomodoroClient() {
                           max: 90,
                           step: 5,
                           onChange: (v: number) => {
+                            setActivePresetId("custom");
                             setLongBreakMins(v);
-                            if (mode === "longBreak" && !isRunning)
+                            if (mode === "longBreak" && !isRunning) {
+                              setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
+                              lastTickSecondRef.current = v * 60;
+                            }
                           },
                         },
                         {
@@ -2385,6 +4231,7 @@ export default function PomodoroClient() {
                                   Math.max(row.min, row.val - row.step),
                                 )
                               }
+                              aria-label={`Decrease ${row.label}`}
                               className="w-7 h-7 rounded-lg hover:bg-current/10 flex items-center justify-center cursor-pointer"
                             >
                               <Minus className="w-3.5 h-3.5" />
@@ -2399,6 +4246,7 @@ export default function PomodoroClient() {
                                   Math.min(row.max, row.val + row.step),
                                 )
                               }
+                              aria-label={`Increase ${row.label}`}
                               className="w-7 h-7 rounded-lg hover:bg-current/10 flex items-center justify-center cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
@@ -2458,9 +4306,20 @@ export default function PomodoroClient() {
                             const next = !cyclePhaseSync;
                             setCyclePhaseSync(next);
                             if (next) {
+                              setActivePresetId("custom");
                               setFocusMins(20);
                               setShortBreakMins(7);
-                              setSecondsLeft(20 * 60);
+                              if (!isRunning) {
+                                if (mode === "focus") {
+                                  setExtraSecondsAdded(0);
+                                  setSecondsLeft(20 * 60);
+                                  lastTickSecondRef.current = 20 * 60;
+                                } else if (mode === "shortBreak") {
+                                  setExtraSecondsAdded(0);
+                                  setSecondsLeft(7 * 60);
+                                  lastTickSecondRef.current = 7 * 60;
+                                }
+                              }
                             }
                           },
                           "Cycle-phase smart pacing",
@@ -2475,27 +4334,123 @@ export default function PomodoroClient() {
                     <div>
                       <div className="flex items-center justify-between mb-3">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
-                          Eye-Comfort Light &amp; Color Scenes (11)
+                          Studio Live &amp; Still Wallpapers (3)
+                        </span>
+                        {hostedWallpaperId !== "none" && !customBgUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setHostedWallpaperId("none")}
+                            className="text-[11px] font-bold underline opacity-75 hover:opacity-100 cursor-pointer"
+                          >
+                            Use Illustrated Scene Only
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {HOSTED_WALLPAPERS.map((wp) => {
+                          const selected =
+                            hostedWallpaperId === wp.id && !customBgUrl;
+                          return (
+                            <button
+                              key={wp.id}
+                              type="button"
+                              onClick={() => {
+                                handleClearCustomBg();
+                                setHostedWallpaperId(selected ? "none" : wp.id);
+                              }}
+                              style={
+                                selected
+                                  ? {
+                                      borderColor: activeSurface.accentHex,
+                                      backgroundColor: `${activeSurface.accentHex}18`,
+                                    }
+                                  : undefined
+                              }
+                              className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all flex flex-col justify-between gap-2 ${
+                                selected
+                                  ? "border-2 shadow-sm"
+                                  : "border-current/10 hover:bg-current/[0.03]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  style={{ color: activeSurface.accentHex }}
+                                  className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-current/[0.08]"
+                                >
+                                  {wp.type === "video" ? (
+                                    <Film className="w-3 h-3" />
+                                  ) : (
+                                    <ImageIcon className="w-3 h-3" />
+                                  )}
+                                  <span>{wp.badge}</span>
+                                </span>
+                                {selected && (
+                                  <Check
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: activeSurface.accentHex }}
+                                  />
+                                )}
+                              </div>
+                              <div>
+                                <div className="font-bold text-[12.5px]">
+                                  {wp.label}
+                                </div>
+                                <div className="text-[10.5px] opacity-65 mt-0.5">
+                                  {wp.sub}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-current/[0.04] border border-current/10 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="font-bold">
+                          Battery-Saving Live Wallpaper Pause
+                        </div>
+                        <div className="text-[11.5px] opacity-65">
+                          Automatically pauses live video when timer is paused
+                          or tab is hidden
+                        </div>
+                      </div>
+                      {renderToggle(
+                        pauseVideoWhenPaused,
+                        () => setPauseVideoWhenPaused((v) => !v),
+                        "Pause live wallpaper when timer is paused",
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
+                          Eye-Comfort Matte Light Scenes (11)
                         </span>
                         <span className="text-[10.5px] font-semibold opacity-60">
-                          Zero-glare warm &amp; botanical palettes
+                          Low-glare warm &amp; botanical palettes
                         </span>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         {ILLUSTRATED_THEMES.filter((t) => !t.isDark).map(
                           (thm) => {
-                            const selected = themeId === thm.id && !customBgUrl;
+                            const selected =
+                              themeId === thm.id &&
+                              !customBgUrl &&
+                              hostedWallpaperId === "none";
                             return (
                               <button
                                 key={thm.id}
                                 type="button"
                                 onClick={() => {
                                   setThemeId(thm.id);
-                                  setCustomBgUrl(null);
+                                  setHostedWallpaperId("none");
+                                  handleClearCustomBg();
                                 }}
                                 style={
                                   selected
-                                    ? { borderColor: activeTheme.accentHex }
+                                    ? { borderColor: activeSurface.accentHex }
                                     : undefined
                                 }
                                 className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
@@ -2546,18 +4501,22 @@ export default function PomodoroClient() {
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         {ILLUSTRATED_THEMES.filter((t) => t.isDark).map(
                           (thm) => {
-                            const selected = themeId === thm.id && !customBgUrl;
+                            const selected =
+                              themeId === thm.id &&
+                              !customBgUrl &&
+                              hostedWallpaperId === "none";
                             return (
                               <button
                                 key={thm.id}
                                 type="button"
                                 onClick={() => {
                                   setThemeId(thm.id);
-                                  setCustomBgUrl(null);
+                                  setHostedWallpaperId("none");
+                                  handleClearCustomBg();
                                 }}
                                 style={
                                   selected
-                                    ? { borderColor: activeTheme.accentHex }
+                                    ? { borderColor: activeSurface.accentHex }
                                     : undefined
                                 }
                                 className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
@@ -2602,8 +4561,8 @@ export default function PomodoroClient() {
                           Custom Image or Video Wallpaper
                         </div>
                         <div className="text-[11.5px] opacity-65">
-                          Upload any high-res JPG, PNG, GIF, or looping MP4
-                          scene
+                          Images auto-match timer colors; videos enable Apple
+                          Liquid Glass
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -2611,7 +4570,7 @@ export default function PomodoroClient() {
                           type="button"
                           onClick={() => bgInputRef.current?.click()}
                           style={{
-                            backgroundColor: activeTheme.accentHex,
+                            backgroundColor: activeSurface.accentHex,
                             color: "#ffffff",
                           }}
                           className="px-4 py-2 rounded-xl text-[12px] font-bold flex items-center gap-1.5 cursor-pointer"
@@ -2622,7 +4581,7 @@ export default function PomodoroClient() {
                         {customBgUrl && (
                           <button
                             type="button"
-                            onClick={() => setCustomBgUrl(null)}
+                            onClick={handleClearCustomBg}
                             className="px-3 py-2 rounded-xl border border-current/15 text-[11.5px] font-semibold cursor-pointer"
                           >
                             Reset
@@ -2643,6 +4602,7 @@ export default function PomodoroClient() {
                           max={75}
                           value={bgDimPct}
                           onChange={(e) => setBgDimPct(Number(e.target.value))}
+                          style={{ accentColor: activeSurface.accentHex }}
                           className="w-full cursor-pointer"
                         />
                       </div>
@@ -2658,6 +4618,7 @@ export default function PomodoroClient() {
                           max={20}
                           value={bgBlurPx}
                           onChange={(e) => setBgBlurPx(Number(e.target.value))}
+                          style={{ accentColor: activeSurface.accentHex }}
                           className="w-full cursor-pointer"
                         />
                       </div>
@@ -2689,7 +4650,7 @@ export default function PomodoroClient() {
                             style={
                               visualStyle === opt.id
                                 ? {
-                                    backgroundColor: activeTheme.accentHex,
+                                    backgroundColor: activeSurface.accentHex,
                                     color: "#ffffff",
                                   }
                                 : undefined
@@ -2724,7 +4685,7 @@ export default function PomodoroClient() {
                             style={
                               fontStyle === opt.id
                                 ? {
-                                    backgroundColor: activeTheme.accentHex,
+                                    backgroundColor: activeSurface.accentHex,
                                     color: "#ffffff",
                                   }
                                 : undefined
@@ -2793,6 +4754,95 @@ export default function PomodoroClient() {
                 {settingsSection === "ambient" && (
                   <div className="space-y-6">
                     <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
+                            Top Ambient Studio Tracks (4)
+                          </span>
+                          {ambientStreamStatus === "buffering" && (
+                            <span
+                              style={{ color: activeSurface.accentHex }}
+                              className="text-[10.5px] font-bold animate-pulse"
+                            >
+                              Buffering stream...
+                            </span>
+                          )}
+                        </div>
+                        {ambientSound !== "none" && !isRunning && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAmbient((p) => !p)}
+                            style={
+                              previewAmbient
+                                ? {
+                                    backgroundColor: activeSurface.accentHex,
+                                    color: "#ffffff",
+                                  }
+                                : undefined
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-current/15 text-[11px] font-bold cursor-pointer transition-all"
+                          >
+                            {previewAmbient ? (
+                              <>
+                                <VolumeX className="w-3 h-3" />
+                                <span>Stop Preview</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="w-3 h-3" />
+                                <span>Preview Sound</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {CURATED_AMBIENT_TRACKS.map((track) => {
+                          const selected = ambientSound === track.id;
+                          return (
+                            <button
+                              key={track.id}
+                              type="button"
+                              onClick={() => {
+                                setAmbientSound(track.id);
+                                if (!isRunning) setPreviewAmbient(true);
+                              }}
+                              style={
+                                selected
+                                  ? {
+                                      borderColor: activeSurface.accentHex,
+                                      backgroundColor: `${activeSurface.accentHex}18`,
+                                    }
+                                  : undefined
+                              }
+                              className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all flex flex-col justify-between gap-1.5 ${
+                                selected
+                                  ? "border-2 shadow-sm"
+                                  : "border-current/10 hover:bg-current/[0.03]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[12.5px] leading-snug">
+                                  {track.label}
+                                </span>
+                                <span
+                                  style={{ color: activeSurface.accentHex }}
+                                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-current/[0.07] shrink-0 tabular-nums"
+                                >
+                                  {track.badge}
+                                </span>
+                              </div>
+                              <div className="text-[11px] opacity-65">
+                                {track.sub}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
                       <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65 block mb-3">
                         Procedural Focus Soundscapes
                       </span>
@@ -2836,12 +4886,17 @@ export default function PomodoroClient() {
                             <button
                               key={amb.id}
                               type="button"
-                              onClick={() => setAmbientSound(amb.id)}
+                              onClick={() => {
+                                setAmbientSound(amb.id);
+                                if (amb.id === "none") {
+                                  setPreviewAmbient(false);
+                                }
+                              }}
                               style={
                                 selected
                                   ? {
-                                      borderColor: activeTheme.accentHex,
-                                      backgroundColor: `${activeTheme.accentHex}15`,
+                                      borderColor: activeSurface.accentHex,
+                                      backgroundColor: `${activeSurface.accentHex}18`,
                                     }
                                   : undefined
                               }
@@ -2856,31 +4911,56 @@ export default function PomodoroClient() {
                             </button>
                           );
                         })}
+
+                        {customAmbientUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setAmbientSound("custom_audio")}
+                            style={
+                              ambientSound === "custom_audio"
+                                ? {
+                                    borderColor: activeSurface.accentHex,
+                                    backgroundColor: `${activeSurface.accentHex}18`,
+                                  }
+                                : undefined
+                            }
+                            className="p-3.5 rounded-2xl border border-current/10 text-left cursor-pointer transition-all"
+                          >
+                            <div className="font-bold text-[12.5px] truncate">
+                              Uploaded Track
+                            </div>
+                            <div className="text-[11px] opacity-65 truncate">
+                              {customAmbientName || "Custom audio file"}
+                            </div>
+                          </button>
+                        )}
                       </div>
                     </div>
 
                     <div className="p-4 rounded-2xl bg-current/[0.04] border border-current/10 flex flex-wrap items-center justify-between gap-4">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="font-bold">
                           Custom Lo-Fi / Ambient Track Uploader
                         </div>
-                        <div className="text-[11.5px] opacity-65">
+                        <div className="text-[11.5px] opacity-65 truncate">
                           {customAmbientName
-                            ? `Active file: ${customAmbientName}`
-                            : "Upload any MP3, WAV, or OGG track to loop during focus"}
+                            ? `Loaded file: ${customAmbientName}`
+                            : "Upload any MP3, M4A, WAV, or OGG track to loop during focus"}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => ambientInputRef.current?.click()}
                         style={{
-                          backgroundColor: activeTheme.accentHex,
+                          backgroundColor: activeSurface.accentHex,
                           color: "#ffffff",
                         }}
-                        className="px-4 py-2 rounded-xl text-[12px] font-bold flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2 rounded-xl text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
                       >
                         <Music className="w-3.5 h-3.5" />
-                        <span>Upload Audio</span>
+                        <span>
+                          {customAmbientUrl ? "Change Audio" : "Upload Audio"}
+                        </span>
                       </button>
                     </div>
 
@@ -2898,6 +4978,7 @@ export default function PomodoroClient() {
                           onChange={(e) =>
                             setAmbientVolume(Number(e.target.value))
                           }
+                          style={{ accentColor: activeSurface.accentHex }}
                           className="w-full cursor-pointer"
                         />
                       </div>
@@ -2934,7 +5015,11 @@ export default function PomodoroClient() {
                           className="text-[11.5px] font-bold underline cursor-pointer flex items-center gap-1"
                         >
                           <Upload className="w-3 h-3" />
-                          <span>Upload Custom Alarm Sound</span>
+                          <span>
+                            {customChimeName
+                              ? `Change (${customChimeName})`
+                              : "Upload Custom Alarm Sound"}
+                          </span>
                         </button>
                       </div>
 
@@ -2946,6 +5031,13 @@ export default function PomodoroClient() {
                               key={snd.id}
                               type="button"
                               onClick={() => {
+                                if (
+                                  snd.id === "custom_upload" &&
+                                  !customChimeUrl
+                                ) {
+                                  chimeInputRef.current?.click();
+                                  return;
+                                }
                                 setChimeTone(snd.id);
                                 playSoftChime(
                                   snd.id,
@@ -2956,8 +5048,8 @@ export default function PomodoroClient() {
                               style={
                                 selected
                                   ? {
-                                      borderColor: activeTheme.accentHex,
-                                      backgroundColor: `${activeTheme.accentHex}15`,
+                                      borderColor: activeSurface.accentHex,
+                                      backgroundColor: `${activeSurface.accentHex}18`,
                                     }
                                   : undefined
                               }
@@ -2968,7 +5060,9 @@ export default function PomodoroClient() {
                                   {snd.name}
                                 </div>
                                 <div className="text-[10.5px] opacity-65 truncate">
-                                  {snd.desc}
+                                  {snd.id === "custom_upload" && customChimeName
+                                    ? customChimeName
+                                    : snd.desc}
                                 </div>
                               </div>
                               <Volume2 className="w-3.5 h-3.5 shrink-0 opacity-60 ml-2" />
@@ -2989,9 +5083,10 @@ export default function PomodoroClient() {
                         max={100}
                         value={chimeVolume}
                         onChange={(e) => setChimeVolume(Number(e.target.value))}
-                        onMouseUp={() =>
+                        onPointerUp={() =>
                           playSoftChime(chimeTone, chimeVolume, customChimeUrl)
                         }
+                        style={{ accentColor: activeSurface.accentHex }}
                         className="w-full cursor-pointer"
                       />
                     </div>
@@ -3000,17 +5095,17 @@ export default function PomodoroClient() {
                       <div className="flex items-center justify-between gap-4">
                         <div>
                           <div className="font-bold">
-                            Closed-Tab Background Web Push
+                            Completion Web Push &amp; Desktop Alerts
                           </div>
                           <div className="text-[11.5px] opacity-65">
-                            Dispatches OS push notification via /api/push even
-                            if tab is closed
+                            Sends an OS notification via /api/push (with local
+                            fallback) when a session completes
                           </div>
                         </div>
                         {renderToggle(
                           webPushEnabled,
                           () => setWebPushEnabled((v) => !v),
-                          "Closed-tab web push",
+                          "Web push alerts",
                         )}
                       </div>
 
@@ -3051,7 +5146,7 @@ export default function PomodoroClient() {
                           type="button"
                           onClick={() => txtInputRef.current?.click()}
                           style={{
-                            backgroundColor: activeTheme.accentHex,
+                            backgroundColor: activeSurface.accentHex,
                             color: "#ffffff",
                           }}
                           className="px-3.5 py-2 rounded-xl text-[12px] font-bold flex items-center gap-1.5 cursor-pointer"
@@ -3070,6 +5165,42 @@ export default function PomodoroClient() {
                       </div>
                     </div>
 
+                    <div>
+                      <div className="font-bold mb-1">
+                        Idle Timer Visibility Behavior
+                      </div>
+                      <div className="text-[11.5px] opacity-65 mb-3">
+                        Choose how the timer behaves after 4.5 seconds of
+                        inactivity
+                      </div>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        {(
+                          [
+                            { id: "off", label: "Always Visible" },
+                            { id: "fade", label: "Fade When Idle" },
+                            { id: "hide", label: "Hide Until Active" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setIdleDisplayMode(opt.id)}
+                            style={
+                              idleDisplayMode === opt.id
+                                ? {
+                                    backgroundColor: activeSurface.accentHex,
+                                    color: "#ffffff",
+                                  }
+                                : undefined
+                            }
+                            className="py-2.5 px-3 rounded-xl border border-current/15 font-bold text-[12px] cursor-pointer transition-all"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="space-y-4">
                       <div className="flex items-center justify-between gap-4">
                         <div>
@@ -3085,23 +5216,6 @@ export default function PomodoroClient() {
                           breathGuideOnBreak,
                           () => setBreathGuideOnBreak((v) => !v),
                           "Breathing guide on break",
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <div className="font-bold">
-                            Auto-Fade Controls When Idle
-                          </div>
-                          <div className="text-[11.5px] opacity-65">
-                            Gently dims top navigation after 4.5 seconds of
-                            mouse stillness
-                          </div>
-                        </div>
-                        {renderToggle(
-                          autoHideUiIdle,
-                          () => setAutoHideUiIdle((v) => !v),
-                          "Auto-fade UI when idle",
                         )}
                       </div>
 
