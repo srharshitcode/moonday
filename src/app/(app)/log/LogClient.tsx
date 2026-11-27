@@ -756,7 +756,6 @@ const INTIMACY_ACTS = [
   "Morning sex",
   "Night sex",
   "Shower sex",
-  "Period sex",
   "Clitoral stimulation",
   "G-spot stimulation",
   "Nipple stimulation",
