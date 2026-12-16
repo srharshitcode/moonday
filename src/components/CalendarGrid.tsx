@@ -177,6 +177,7 @@ export default function CalendarPage() {
             else if (fertileDays.has(dateStr)) fertilityStatus = "fertile";
 
             // Standard Tailwind Built-in Colors
+            
             let bgClass = "bg-white";
             let borderClass = "border-slate-200 hover:border-pink-300";
             let textClass = "text-slate-600";

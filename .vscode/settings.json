@@ -1,0 +1,8 @@
+{
+    "editor.smoothScrolling": true,
+    "workbench.list.smoothScrolling": true,
+    "terminal.integrated.smoothScrolling": true,
+    "editor.mouseWheelZoom": true,
+    "editor.fontFamily": "'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, monospace",
+    "editor.fontSize": 13.0
+}

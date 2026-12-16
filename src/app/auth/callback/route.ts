@@ -13,6 +13,7 @@ export async function GET(request: Request) {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
       {
         cookies: {
+          
           getAll() {
             return cookieStore.getAll();
           },

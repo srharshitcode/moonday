@@ -76,6 +76,8 @@ import {
   Upload,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -85,6 +87,7 @@ import {
 } from "@/components/NetworkResilience";
 import { buildSyncTimestamps } from "@/utils/offlineTimestamps";
 import { readInstantCache, writeInstantCache } from "@/utils/sanctuaryCache";
+
 
 // ============================================================================
 // CUSTOM MOONDAY DUOTONE SVG EMBLEMS 
@@ -974,24 +977,9 @@ const FONT_SIZES = [
 ];
 
 const JOURNAL_BASE_GOOGLE_FONTS_URL =
-  "https://fonts.googleapis.com/css2?family=Amatic+SC:wght@400;700&family=Caveat:wght@400;500;600;700&family=Comfortaa:wght@300;400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Lexend:wght@300;400;500;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lobster&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Montserrat:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Nunito:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Oswald:wght@300;400;500;600;700&family=Pacifico&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Roboto:ital,wght@0,300;0,400;0,500;0,700;1,400&family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&family=Roboto+Serif:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap";
+  "https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400&display=swap";
 
 const FONT_FAMILIES = [
-  
-  {
-    id: "cursive",
-    label: "Poetic Script (Caveat)",
-    css: "'Caveat', 'Segoe Script', 'Apple Chancery', cursive",
-    sizeOffset: 3,
-    baselineRatio: 0.74,
-  },
-  {
-    id: "fantasy",
-    label: "Fantasy (Lobster)",
-    css: "'Lobster', 'Comic Sans MS', cursive",
-    sizeOffset: 2,
-    baselineRatio: 0.75,
-  },
   {
     id: "serif",
     label: "Literary Serif (Lora)",
@@ -1033,6 +1021,13 @@ const FONT_FAMILIES = [
     css: "'Caveat', 'Segoe Script', 'Apple Chancery', cursive",
     sizeOffset: 3,
     baselineRatio: 0.74,
+  },
+  {
+    id: "fantasy",
+    label: "Fantasy (Lobster)",
+    css: "'Lobster', 'Comic Sans MS', cursive",
+    sizeOffset: 2,
+    baselineRatio: 0.75,
   },
 
   {
@@ -1245,6 +1240,43 @@ interface JournalStylePrefs {
   marginWidth: MarginWidthOption;
   wordGoal: number;
 }
+interface JournalEntry {
+  id: string;
+  user_id?: string;
+  entry_date: string;
+  title?: string | null;
+  content: string;
+  tags?: string[] | null;
+  is_pinned?: boolean | null;
+  is_starred?: boolean | null;
+  pinned_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+interface SpeechRecognitionResultEventLike {
+  results: ArrayLike<{
+    isFinal: boolean;
+    0: { transcript: string };
+  }>;
+}
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+function getAudioContextCtor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  const w = window as Window &
+    typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+  return w.AudioContext || w.webkitAudioContext;
+}
 
 const DEFAULT_STYLE_PREFS: JournalStylePrefs = {
   fontFamilyId: "serif",
@@ -1312,6 +1344,7 @@ function ensureGoogleFontsLoaded(
     eb_garamond: "EB+Garamond:ital,wght@0,400;0,600;0,700;1,400",
     lexend: "Lexend:wght@400;600;700",
     lobster: "Lobster",
+    fantasy: "Lobster",
     merriweather: "Merriweather:ital,wght@0,400;0,700;1,400",
     montserrat: "Montserrat:ital,wght@0,400;0,600;0,700;1,400",
     nunito: "Nunito:ital,wght@0,400;0,600;0,700;1,400",
@@ -1547,7 +1580,7 @@ const StudioDropdown = ({
             {title}
           </span>
           {badge ? (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] truncate max-w-[340px]">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] truncate max-w-85">
               {badge}
             </span>
           ) : (
@@ -2200,6 +2233,29 @@ function safeParseDate(dateStr?: string | null): Date {
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 }
 
+function sanitizeReaderProseHtml(html: string): string {
+  if (!html) return "";
+  if (typeof window === "undefined" || typeof DOMParser === "undefined") {
+    return html;
+  }
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.body
+      .querySelectorAll<HTMLElement>("*:not([data-check-toggle])")
+      .forEach((el) => {
+        el.removeAttribute("bgcolor");
+        el.style.removeProperty("background");
+        el.style.removeProperty("background-color");
+        if (!el.getAttribute("style")?.trim()) {
+          el.removeAttribute("style");
+        }
+      });
+    return doc.body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
 function stripHtmlToText(html: string): string {
   if (!html) return "";
   return html
@@ -2243,7 +2299,7 @@ let sharedJournalChimeCtx: AudioContext | null = null;
 function playGentleChime() {
   if (typeof window === "undefined") return;
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    const AudioCtx = getAudioContextCtor();
     if (!AudioCtx) return;
     if (!sharedJournalChimeCtx || sharedJournalChimeCtx.state === "closed") {
       sharedJournalChimeCtx = new AudioCtx();
@@ -2331,7 +2387,7 @@ function useAmbientSoundscape() {
       }
 
       const AudioCtx =
-        window.AudioContext || (window as any).webkitAudioContext;
+        getAudioContextCtor();
       if (!AudioCtx) return;
 
       const ctx: AudioContext = new AudioCtx();
@@ -2719,7 +2775,13 @@ const RichTextEditor = ({
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [customFontDraft, setCustomFontDraft] = useState(customFontName);
+  const [measuredHeaderPx, setMeasuredHeaderPx] = useState(68);
+  const [isToolbarPinned, setIsToolbarPinned] = useState(false);
+  const [showStyleBar, setShowStyleBar] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const effectiveStickyTop = isZenMode ? 0 : measuredHeaderPx;
+  const [customFontDraftOverride, setCustomFontDraftOverride] = useState<string | null>(null);
+  const customFontDraft = customFontDraftOverride ?? customFontName;
 
   const [activeFormats, setActiveFormats] = useState({
     bold: false,
@@ -2735,11 +2797,10 @@ const RichTextEditor = ({
     return exact ? exact.label : "Normal (Default)";
   }, [safeFontSizePx]);
 
-  const [selectedFontSizeLabel, setSelectedFontSizeLabel] = useState(
-    defaultLabelForBaseSize,
-  );
+  const [inlineFontSizeLabel, setInlineFontSizeLabel] = useState<string | null>(null);
+  const selectedFontSizeLabel = inlineFontSizeLabel ?? defaultLabelForBaseSize;
   const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
   // Apply strict baseline grid across ALL 5 patterned/lined papers 
 
@@ -2759,14 +2820,42 @@ const RichTextEditor = ({
     const spacingNum = Number(lineSpacing) || 1.8;
     return Math.max(26, Math.round(editorBaseFontPx * spacingNum));
   }, [editorBaseFontPx, lineSpacing]);
-
   useEffect(() => {
-    setSelectedFontSizeLabel(defaultLabelForBaseSize);
-  }, [defaultLabelForBaseSize]);
-
+    if (typeof window === "undefined") return;
+    const measureHeader = () => {
+      const header = document.querySelector("header");
+      const h = header ? Math.round(header.getBoundingClientRect().height) : 0;
+      setMeasuredHeaderPx((prev) => (prev === h ? prev : h));
+    };
+    const rafId = window.requestAnimationFrame(measureHeader);
+    const header = document.querySelector("header");
+    const ro =
+      header && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measureHeader)
+        : null;
+    if (ro && header) ro.observe(header);
+    window.addEventListener("resize", measureHeader);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", measureHeader);
+    };
+  }, []);
   useEffect(() => {
-    setCustomFontDraft(customFontName);
-  }, [customFontName]);
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsToolbarPinned(!entry.isIntersecting);
+      },
+      {
+        rootMargin: `-${effectiveStickyTop + 1}px 0px 0px 0px`,
+        threshold: 0,
+      },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [effectiveStickyTop]);
 
   // Inject strict baseline-grid CSS for all 5 lined/patterned papers 
 
@@ -2920,10 +3009,10 @@ const RichTextEditor = ({
           node = node.parentNode;
         }
         const match = FONT_SIZES.find((f) => f.size === inlineSize);
-        setSelectedFontSizeLabel(match ? match.label : defaultLabelForBaseSize);
+        setInlineFontSizeLabel(match ? match.label : null);
       }
     } catch {}
-  }, [defaultLabelForBaseSize]);
+  }, []);
 
   const emitChange = useCallback(() => {
     if (editorRef.current) {
@@ -2936,7 +3025,7 @@ const RichTextEditor = ({
   }, [onChange, updateActiveStates, saveCurrentSelection, ruledRowPx]);
 
   const executeCommand = (command: string, arg: string = "") => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     try {
       document.execCommand("styleWithCSS", false, "true");
@@ -2946,12 +3035,11 @@ const RichTextEditor = ({
   };
 
   const handleFontSizeSelect = (label: string, sizeValue: string) => {
-    setSelectedFontSizeLabel(label);
     const parsedPx = parseInt(sizeValue, 10);
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     const sel = restoreSavedSelection();
-
     if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      setInlineFontSizeLabel(label);
       try {
         document.execCommand("styleWithCSS", false, "true");
       } catch {}
@@ -2964,6 +3052,7 @@ const RichTextEditor = ({
         });
       emitChange();
     } else if (Number.isFinite(parsedPx)) {
+      setInlineFontSizeLabel(null);
       commitFontSizePx(parsedPx);
     }
   };
@@ -2976,7 +3065,7 @@ const RichTextEditor = ({
     command: "foreColor" | "hiliteColor",
     color: string,
   ) => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     try {
       document.execCommand("styleWithCSS", false, "true");
@@ -2990,7 +3079,7 @@ const RichTextEditor = ({
   };
 
   const handleClearFormatting = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     const sel = restoreSavedSelection();
     if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
       document.execCommand("removeFormat", false);
@@ -3002,13 +3091,13 @@ const RichTextEditor = ({
         .map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`)
         .join("");
       commitFontSizePx(20);
-      setSelectedFontSizeLabel("Normal (Default)");
+      setInlineFontSizeLabel(null);
     }
     emitChange();
   };
 
   const handleTransformCase = (mode: "upper" | "lower" | "title") => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     const sel = restoreSavedSelection();
     if (!sel || sel.isCollapsed) return;
     const text = sel.toString();
@@ -3026,7 +3115,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertChecklist = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     const sel = restoreSavedSelection();
 
     if (sel && sel.rangeCount > 0) {
@@ -3092,7 +3181,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertCallout = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     document.execCommand(
       "insertHTML",
@@ -3103,7 +3192,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertTwoColumns = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     document.execCommand(
       "insertHTML",
@@ -3114,7 +3203,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertCodeBlock = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     document.execCommand(
       "insertHTML",
@@ -3125,7 +3214,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertTimestamp = () => {
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     restoreSavedSelection();
     const timeStr = format(new Date(), "h:mm a");
     document.execCommand(
@@ -3171,7 +3260,7 @@ const RichTextEditor = ({
       return;
     }
 
-    editorRef.current?.focus();
+    editorRef.current?.focus({ preventScroll: true });
     const sel = restoreSavedSelection();
     const selectedText =
       sel && !sel.isCollapsed && sel.toString().trim()
@@ -3190,42 +3279,40 @@ const RichTextEditor = ({
 
   const toggleVoiceDictation = () => {
     if (typeof window === "undefined") return;
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || 
-      (window as any).webkitSpeechRecognition;
-
-    if (!SpeechRecognition) {
+    const w = window as Window & {
+      SpeechRecognition?: BrowserSpeechRecognitionCtor;
+      webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+    };
+    const SpeechRecognitionCtor =
+      w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
       alert("Voice dictation is supported in Chrome, Edge, and Safari.");
       return;
     }
-
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
       return;
     }
-
-    const recognition = new SpeechRecognition();
+    const recognition = new SpeechRecognitionCtor();
     recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = "en-US";
-
     recognition.onstart = () => setIsListening(true);
     recognition.onend = () => setIsListening(false);
     recognition.onerror = () => setIsListening(false);
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event) => {
       const lastResult = event.results[event.results.length - 1];
-      if (lastResult.isFinal) {
+      if (lastResult?.isFinal) {
         const transcript = lastResult[0].transcript.trim();
         if (transcript) {
-          editorRef.current?.focus();
+          editorRef.current?.focus({ preventScroll: true });
           restoreSavedSelection();
           document.execCommand("insertText", false, transcript + " ");
           emitChange();
         }
       }
     };
-
     recognitionRef.current = recognition;
     recognition.start();
   };
@@ -3258,6 +3345,29 @@ const RichTextEditor = ({
     };
   }, []);
 
+  const handleEditorPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const htmlData = e.clipboardData.getData("text/html");
+    const plainData = e.clipboardData.getData("text/plain");
+    if (!htmlData) return;
+    e.preventDefault();
+    try {
+      const doc = new DOMParser().parseFromString(htmlData, "text/html");
+      doc.body
+        .querySelectorAll("script, style, meta, link, iframe")
+        .forEach((n) => n.remove());
+      doc.body.querySelectorAll<HTMLElement>("*").forEach((el) => {
+        el.style.removeProperty("background");
+        el.style.removeProperty("background-color");
+        if (!el.getAttribute("style")?.trim()) {
+          el.removeAttribute("style");
+        }
+      });
+      document.execCommand("insertHTML", false, doc.body.innerHTML);
+    } catch {
+      document.execCommand("insertText", false, plainData);
+    }
+    emitChange();
+  };
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     const anchor = target.closest("a");
@@ -3445,12 +3555,30 @@ const RichTextEditor = ({
         : "px-5 sm:px-10";
 
   return (
-    <div className="border border-line rounded-2xl bg-white overflow-hidden shadow-soft focus-within:border-[#d990a8] transition-all flex flex-col">
+    <div className="border border-line rounded-2xl bg-white shadow-soft focus-within:border-[#d990a8] transition-all flex flex-col">
+      <div
+        ref={sentinelRef}
+        className="h-px w-full -mt-px pointer-events-none"
+        aria-hidden="true"
+      />
+      {/* STICKY FORMATTING & MENU DOCK */}
+      <div
+        style={{ top: `${effectiveStickyTop}px` }}
+        className={`sticky z-20 transition-all duration-200 ${
+          isToolbarPinned
+            ? "bg-[#fcf9fa]/95 backdrop-blur-md shadow-[0_10px_28px_-12px_rgba(165,95,120,0.3)] border-b border-[#d990a8]/45 rounded-b-xl"
+            : "bg-[#fcf9fa] rounded-t-2xl"
+        }`}
+      >
       
       {/* PRIMARY FORMATTING TOOLBAR */}
 
       <div
-        className="flex flex-wrap items-center justify-between gap-1.5 bg-[#fcf9fa] border-b border-line px-3 py-2 text-ink"
+        className={`flex flex-wrap items-center justify-between gap-1.5 px-3 py-2 text-ink ${
+          showStyleBar || showFindReplace || showLinkInput || !isToolbarPinned
+            ? "border-b border-line"
+            : ""
+        }`}
         onMouseDown={(e) => {
           const tag = (e.target as HTMLElement).tagName;
           if (tag !== "INPUT" && tag !== "SELECT" && tag !== "OPTION") {
@@ -3760,6 +3888,24 @@ const RichTextEditor = ({
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
+            onClick={() => setShowStyleBar((p) => !p)}
+            title="Toggle Paper, Font, Size, Spacing & Margins"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+              showStyleBar
+                ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]"
+                : "bg-white text-muted border-line hover:text-ink hover:border-[#d990a8]"
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3 text-[#a55f78]" />
+            <span className="hidden sm:inline">Paper &amp; Font</span>
+            {showStyleBar ? (
+              <ChevronUp className="w-3 h-3" />
+            ) : (
+              <ChevronDown className="w-3 h-3" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={toggleReadAloud}
             title="Listen to entry read aloud"
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
@@ -3835,7 +3981,8 @@ const RichTextEditor = ({
 
       {/* SECONDARY AMBIENCE BAR: PAPER CANVASES, FONT, PAGE TEXT SIZE, SPACING & MARGINS */}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-white border-b border-line/60 text-[11px]">
+      {showStyleBar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-white border-b border-line/60 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-muted mr-1">
             Paper:
@@ -3880,20 +4027,27 @@ const RichTextEditor = ({
               <input
                 type="text"
                 value={customFontDraft}
-                onChange={(e) => setCustomFontDraft(e.target.value)}
+                onChange={(e) => setCustomFontDraftOverride(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
                     onCustomFontNameChange(customFontDraft);
+                    setCustomFontDraftOverride(null);
                   }
                 }}
-                onBlur={() => onCustomFontNameChange(customFontDraft)}
+                onBlur={() => {
+                  onCustomFontNameChange(customFontDraft);
+                  setCustomFontDraftOverride(null);
+                }}
                 placeholder="Google Font (e.g. Playfair Display)"
                 className="bg-transparent outline-none text-[11px] font-bold text-ink w-40"
               />
               <button
                 type="button"
-                onClick={() => onCustomFontNameChange(customFontDraft)}
+                onClick={() => {
+                  onCustomFontNameChange(customFontDraft);
+                  setCustomFontDraftOverride(null);
+                }}
                 className="px-1.5 py-0.5 rounded bg-[#a55f78] text-white text-[10px] font-bold cursor-pointer"
               >
                 Apply
@@ -3914,7 +4068,7 @@ const RichTextEditor = ({
             >
               A-
             </button>
-            <span className="text-[10.5px] font-bold text-ink tabular-nums min-w-[28px] text-center">
+            <span className="text-[10.5px] font-bold text-ink tabular-nums min-w-7 text-center">
               {safeFontSizePx}px
             </span>
             <button
@@ -3970,6 +4124,7 @@ const RichTextEditor = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* FIND & REPLACE BAR */}
 
@@ -4018,7 +4173,7 @@ const RichTextEditor = ({
               if (linkError) setLinkError("");
             }}
             placeholder="Paste URL (https://...)"
-            className="flex-1 min-w-[200px] px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="flex-1 min-w-50 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
             autoFocus
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -4051,6 +4206,8 @@ const RichTextEditor = ({
           )}
         </div>
       )}
+      </div>
+
 
       {/* WRITING CANVAS */}
 
@@ -4059,6 +4216,7 @@ const RichTextEditor = ({
         contentEditable
         spellCheck={false}
         onClick={handleEditorClick}
+        onPaste={handleEditorPaste}
         onMouseUp={() => {
           saveCurrentSelection();
           updateActiveStates();
@@ -4078,13 +4236,13 @@ const RichTextEditor = ({
         data-placeholder={placeholder}
         style={paperCanvasStyle}
         className={`w-full ${isAlignedPaper ? "moonday-ruled-canvas" : ""} ${
-          isZenMode ? "min-h-[65vh]" : "min-h-[340px]"
+          isZenMode ? "min-h-[65vh]" : "min-h-85"
         } ${horizontalPaddingClass} text-ink outline-none overflow-y-auto resize-y empty:before:content-[attr(data-placeholder)] empty:before:text-muted/55 [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_h2]:text-[22px] [&_h2]:font-extrabold [&_h2]:mt-3 [&_h2]:mb-1.5 [&_h3]:text-[18px] [&_h3]:font-bold [&_h3]:mt-2.5 [&_h3]:mb-1 [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:my-2.5 [&_hr]:my-4 [&_hr]:border-line [&_a]:text-[#d990a8] [&_a]:underline [&_a]:cursor-pointer [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6`}
       />
 
       {/* TELEMETRY FOOTER & CUSTOMIZABLE WORD GOAL BAR */}
 
-      <div className="bg-[#fcf9fa] border-t border-line px-4 py-2 flex flex-wrap justify-between items-center gap-3 text-[11px] font-semibold text-muted tabular-nums select-none">
+      <div className="bg-[#fcf9fa] border-t border-line rounded-b-2xl px-4 py-2 flex flex-wrap justify-between items-center gap-3 text-[11px] font-semibold text-muted tabular-nums select-none">
         <div className="flex flex-wrap items-center gap-2.5">
           <span>Daily Word Target:</span>
           <select
@@ -4101,7 +4259,7 @@ const RichTextEditor = ({
           </select>
           <div className="w-24 h-2 bg-white border border-line rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-[#d990a8] to-[#a55f78] transition-all duration-300"
+              className="h-full bg-linear-to-r from-[#d990a8] to-[#a55f78] transition-all duration-300"
               style={{ width: `${goalProgress}%` }}
             />
           </div>
@@ -4137,11 +4295,11 @@ const RichTextEditor = ({
       </div>
     </div>
   );
-};;
+};
 
 export default function JournalPage() {
   const router = useRouter();
-  const [notes, setNotes] = useState<any[]>([]);
+  const [notes, setNotes] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -4153,10 +4311,17 @@ export default function JournalPage() {
   const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [viewMode, setViewMode] = useState<ArchiveViewMode>("timeline");
   const [onlyStarred, setOnlyStarred] = useState(false);
+  const [onlyPinned, setOnlyPinned] = useState(false);
   const [expandedNoteIds, setExpandedNoteIds] = useState<
     Record<string, boolean>
   >({});
-  const [readingNote, setReadingNote] = useState<any | null>(null);
+  const [readingNote, setReadingNote] = useState<JournalEntry | null>(null);
+  const [readerFontOffset, setReaderFontOffset] = useState(0);
+  const [readerShowPaper, setReaderShowPaper] = useState(false);
+  const [readerWide, setReaderWide] = useState(false);
+  const [readerProgress, setReaderProgress] = useState(0);
+  const [readerSpeaking, setReaderSpeaking] = useState(false);
+  const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [isComposing, setIsComposing] = useState(false);
@@ -4214,7 +4379,7 @@ export default function JournalPage() {
   } = useAmbientSoundscape();
   const mp3InputRef = useRef<HTMLInputElement | null>(null);
 
-  // Drift-free wall-clock flow timer (Strict Mode safe, no double chimes)
+
 
   const [customTimerMins, setCustomTimerMins] = useState<number>(15);
   const [timerSeconds, setTimerSeconds] = useState<number>(15 * 60);
@@ -4223,6 +4388,16 @@ export default function JournalPage() {
   const [customMinInput, setCustomMinInput] = useState<string>("15");
   const timerEndTimeRef = useRef<number | null>(null);
   const timerCompletedLockRef = useRef<boolean>(false);
+  const timerSecondsRef = useRef<number>(15 * 60);
+  const customTimerMinsRef = useRef<number>(15);
+
+  useEffect(() => {
+    timerSecondsRef.current = timerSeconds;
+  }, [timerSeconds]);
+
+  useEffect(() => {
+    customTimerMinsRef.current = customTimerMins;
+  }, [customTimerMins]);
 
   useEffect(() => {
     if (!timerRunning) {
@@ -4231,8 +4406,11 @@ export default function JournalPage() {
     }
 
     if (!timerEndTimeRef.current) {
-      const startSecs = timerSeconds > 0 ? timerSeconds : customTimerMins * 60;
-      if (timerSeconds <= 0) setTimerSeconds(startSecs);
+      const startSecs =
+        timerSecondsRef.current > 0
+          ? timerSecondsRef.current
+          : customTimerMinsRef.current * 60;
+      if (timerSecondsRef.current <= 0) setTimerSeconds(startSecs);
       timerCompletedLockRef.current = false;
       timerEndTimeRef.current = Date.now() + startSecs * 1000;
     }
@@ -4247,9 +4425,6 @@ export default function JournalPage() {
     }, 250);
 
     return () => clearInterval(interval);
-
-
-
   }, [timerRunning]);
 
   useEffect(() => {
@@ -4286,7 +4461,7 @@ export default function JournalPage() {
   const hasHydratedUrlEntryRef = useRef(false);
   const prefsSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isComposingRef = useRef(false);
-  const notesRef = useRef<any[]>([]);
+  const notesRef = useRef<JournalEntry[]>([]);
   const userDefaultPrefsRef = useRef<JournalStylePrefs>(DEFAULT_STYLE_PREFS);
 
   useEffect(() => {
@@ -4300,9 +4475,6 @@ export default function JournalPage() {
   useEffect(() => {
     userDefaultPrefsRef.current = userDefaultPrefs;
   }, [userDefaultPrefs]);
-
-  const [starredIds, setStarredIds] = useState<Record<string, boolean>>({});
-  const [pinnedIds, setPinnedIds] = useState<Record<string, boolean>>({});
 
   const supabase = useMemo(() => createClient(), []);
 
@@ -4329,7 +4501,7 @@ export default function JournalPage() {
 
   const syncBrowserHistory = useCallback(
     (
-      entry: { id: string; title?: string; entry_date?: string } | null,
+      entry: { id: string; title?: string | null; entry_date?: string | null } | null,
       view: "read" | "edit" | "new" | null,
       replace = false,
     ) => {
@@ -4405,44 +4577,178 @@ export default function JournalPage() {
     return () => window.clearTimeout(t);
   }, [desiredTabTitle]);
 
-
-useEffect(() => {
-  ensureGoogleFontsLoaded(fontFamilyId, customFontName);
-}, [fontFamilyId, customFontName]);
+  useEffect(() => {
+    ensureGoogleFontsLoaded(fontFamilyId, customFontName);
+  }, [fontFamilyId, customFontName]);
   useEffect(() => {
     return () => {
       if (prefsSyncTimerRef.current) clearTimeout(prefsSyncTimerRef.current);
     };
   }, []);
 
+  const starredIds = useMemo<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    notes.forEach((n) => {
+      if (n.is_starred) map[n.id] = true;
+    });
+    return map;
+  }, [notes]);
+
+  const pinnedIds = useMemo<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    notes.forEach((n) => {
+      if (n.is_pinned) map[n.id] = true;
+    });
+    return map;
+  }, [notes]);
+
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        setStarredIds(
-          JSON.parse(localStorage.getItem("moonday_starred_journals") || "{}"),
-        );
-        setPinnedIds(
-          JSON.parse(localStorage.getItem("moonday_pinned_journals") || "{}"),
-        );
-      } catch {}
-    }
-  }, []);
+    if (!activeUserId || activeUserId === "local-user") return;
 
-  const toggleStarEntry = (note: any) => {
-    const updated = { ...starredIds, [note.id]: !starredIds[note.id] };
-    setStarredIds(updated);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("moonday_starred_journals", JSON.stringify(updated));
-    }
-  };
+    const channel = supabase
+      .channel(`moonday-journal-sync-${activeUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "personal_notes",
+          filter: `user_id=eq.${activeUserId}`,
+        },
+        (payload) => {
+          if (payload.eventType === "UPDATE" && payload.new) {
+            const updated = payload.new as JournalEntry;
+            setNotes((prev) => {
+              const next = prev.map((n) =>
+                n.id === updated.id ? { ...n, ...updated } : n,
+              );
+              writeInstantCache("journal_notes", next);
+              return next;
+            });
+            setReadingNote((prev) =>
+              prev?.id === updated.id ? { ...prev, ...updated } : prev,
+            );
+          } else if (payload.eventType === "INSERT" && payload.new) {
+            const inserted = payload.new as JournalEntry;
+            setNotes((prev) => {
+              if (prev.some((n) => n.id === inserted.id)) return prev;
+              const next = [inserted, ...prev];
+              writeInstantCache("journal_notes", next);
+              return next;
+            });
+          } else if (payload.eventType === "DELETE" && payload.old?.id) {
+            const deletedId = String(payload.old.id);
+            setNotes((prev) => {
+              const next = prev.filter((n) => String(n.id) !== deletedId);
+              writeInstantCache("journal_notes", next);
+              return next;
+            });
+            setReadingNote((prev) =>
+              String(prev?.id) === deletedId ? null : prev,
+            );
+          }
+        },
+      )
+      .subscribe();
 
-  const togglePinEntry = (note: any) => {
-    const updated = { ...pinnedIds, [note.id]: !pinnedIds[note.id] };
-    setPinnedIds(updated);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("moonday_pinned_journals", JSON.stringify(updated));
-    }
-  };
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [activeUserId, supabase]);
+
+  const toggleStarEntry = useCallback(
+    async (note: JournalEntry) => {
+      if (!note?.id) return;
+      const prevStarred = Boolean(note.is_starred);
+      const nextStarred = !prevStarred;
+
+      setNotes((prev) => {
+        const next = prev.map((n) =>
+          n.id === note.id ? { ...n, is_starred: nextStarred } : n,
+        );
+        writeInstantCache("journal_notes", next);
+        return next;
+      });
+      setReadingNote((prev) =>
+        prev?.id === note.id ? { ...prev, is_starred: nextStarred } : prev,
+      );
+
+      if (String(note.id).startsWith("offline-")) return;
+
+      const { error } = await supabase
+        .from("personal_notes")
+        .update({ is_starred: nextStarred })
+        .eq("id", note.id);
+
+      if (error) {
+   
+        setNotes((prev) => {
+          const reverted = prev.map((n) =>
+            n.id === note.id ? { ...n, is_starred: prevStarred } : n,
+          );
+          writeInstantCache("journal_notes", reverted);
+          return reverted;
+        });
+        setReadingNote((prev) =>
+          prev?.id === note.id ? { ...prev, is_starred: prevStarred } : prev,
+        );
+        console.error("Failed to sync starred journal:", error.message);
+      }
+    },
+    [supabase],
+  );
+
+  const togglePinEntry = useCallback(
+    async (note: JournalEntry) => {
+      if (!note?.id) return;
+      const prevPinned = Boolean(note.is_pinned);
+      const prevPinnedAt = note.pinned_at || null;
+      const nextPinned = !prevPinned;
+      const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+
+
+      setNotes((prev) => {
+        const next = prev.map((n) =>
+          n.id === note.id
+            ? { ...n, is_pinned: nextPinned, pinned_at: nextPinnedAt }
+            : n,
+        );
+        writeInstantCache("journal_notes", next);
+        return next;
+      });
+      setReadingNote((prev) =>
+        prev?.id === note.id
+          ? { ...prev, is_pinned: nextPinned, pinned_at: nextPinnedAt }
+          : prev,
+      );
+
+      if (String(note.id).startsWith("offline-")) return;
+
+      const { error } = await supabase
+        .from("personal_notes")
+        .update({ is_pinned: nextPinned, pinned_at: nextPinnedAt })
+        .eq("id", note.id);
+
+      if (error) {
+        setNotes((prev) => {
+          const reverted = prev.map((n) =>
+            n.id === note.id
+              ? { ...n, is_pinned: prevPinned, pinned_at: prevPinnedAt }
+              : n,
+          );
+          writeInstantCache("journal_notes", reverted);
+          return reverted;
+        });
+        setReadingNote((prev) =>
+          prev?.id === note.id
+            ? { ...prev, is_pinned: prevPinned, pinned_at: prevPinnedAt }
+            : prev,
+        );
+        console.error("Failed to sync pinned journal:", error.message);
+      }
+    },
+    [supabase],
+  );
 
   const applyStylePrefsToState = useCallback((prefs: JournalStylePrefs) => {
     setFontFamilyId(prefs.fontFamilyId);
@@ -4475,18 +4781,30 @@ useEffect(() => {
     recordId: editingId,
     draftKeySuffix: editingId || "new_journal_draft",
     initialServerUpdatedAt: currentUpdatedAt,
-    onServerRestore: (serverData: any) => {
-      const serverTags = Array.isArray(serverData.tags) ? serverData.tags : [];
-      setTitle(serverData.title || "");
-      setContent(serverData.content || "");
+    onServerRestore: (rawServerData: unknown) => {
+      const serverData =
+        rawServerData && typeof rawServerData === "object"
+          ? (rawServerData as Record<string, unknown>)
+          : {};
+      const serverTags = Array.isArray(serverData.tags)
+        ? serverData.tags.filter((t): t is string => typeof t === "string")
+        : [];
+      const sTitle = typeof serverData.title === "string" ? serverData.title : "";
+      const sContent = typeof serverData.content === "string" ? serverData.content : "";
+      const sCreated = typeof serverData.created_at === "string" ? serverData.created_at : null;
+      const sUpdated = typeof serverData.updated_at === "string" ? serverData.updated_at : null;
+      setTitle(sTitle);
+      setContent(sContent);
       setTags(serverTags);
       applyStylePrefsToState(
         extractStyleFromTags(serverTags, DEFAULT_STYLE_PREFS),
       );
-      setCurrentCreatedAt(serverData.created_at || null);
-      setCurrentUpdatedAt(serverData.updated_at || null);
-      draftCreatedAtRef.current = serverData.created_at || null;
-      setEditorSyncKey(`restore-${Date.now()}`);
+      setCurrentCreatedAt(sCreated);
+      setCurrentUpdatedAt(sUpdated);
+      draftCreatedAtRef.current = sCreated;
+      setEditorSyncKey(
+        (prev) => `restore-${(Number(prev.split("-").pop()) || 0) + 1}`,
+      );
     },
   });
 
@@ -4501,16 +4819,24 @@ useEffect(() => {
     draftCreatedAtRef.current = null;
     applyStylePrefsToState(userDefaultPrefsRef.current);
     setOpenComposerPanels({ templates: false, context: false, tags: false });
-    setEditorSyncKey(`reset-${Date.now()}`);
+    setEditorSyncKey((prev) => `reset-${(Number(prev.split("-").pop()) || 0) + 1}`);
   }, [applyStylePrefsToState]);
 
   const openReader = useCallback(
-    (note: any, options?: { skipHistory?: boolean }) => {
+    (note: JournalEntry, options?: { skipHistory?: boolean }) => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setReaderSpeaking(false);
+      setReaderProgress(0);
       setIsComposing(false);
       setIsZenMode(false);
       setReadingNote(note);
       if (!options?.skipHistory) {
-        syncBrowserHistory({ id: note.id, title: note.title }, "read");
+        syncBrowserHistory(
+          { id: note.id, title: note.title, entry_date: note.entry_date },
+          "read",
+        );
       }
     },
     [syncBrowserHistory],
@@ -4518,6 +4844,11 @@ useEffect(() => {
 
   const closeReader = useCallback(
     (options?: { skipHistory?: boolean }) => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setReaderSpeaking(false);
+      setReaderProgress(0);
       setReadingNote(null);
       if (!options?.skipHistory) {
         syncBrowserHistory(null, null);
@@ -4527,7 +4858,11 @@ useEffect(() => {
   );
 
   const openEditor = useCallback(
-    (note: any, options?: { skipHistory?: boolean }) => {
+    (note: JournalEntry, options?: { skipHistory?: boolean }) => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setReaderSpeaking(false);
       setReadingNote(null);
       setEntryDate(note.entry_date);
       setTitle(note.title || "");
@@ -4543,126 +4878,203 @@ useEffect(() => {
       setCurrentUpdatedAt(note.updated_at || null);
       draftCreatedAtRef.current = initialCreated;
       setOpenComposerPanels({ templates: false, context: false, tags: false });
-      setEditorSyncKey(`edit-${note.id}-${Date.now()}`);
+      setEditorSyncKey((prev) => `edit-${note.id}-${(Number(prev.split("-").pop()) || 0) + 1}`);
       setIsComposing(true);
       if (!options?.skipHistory) {
-        syncBrowserHistory({ id: note.id, title: note.title }, "edit");
+        syncBrowserHistory(
+          { id: note.id, title: note.title, entry_date: note.entry_date },
+          "edit",
+        );
       }
     },
     [applyStylePrefsToState, syncBrowserHistory],
   );
 
   const fetchNotes = useCallback(async () => {
-  
-    const cachedNotes = readInstantCache<any[]>("journal_notes");
+    const cachedNotes = readInstantCache<JournalEntry[]>("journal_notes");
     if (cachedNotes && cachedNotes.length > 0) {
       setNotes(cachedNotes);
       setLoading(false);
     }
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-    setActiveUserId(user.id);
+      if (!user) return;
+      setActiveUserId(user.id);
 
-    const cloudPrefs = user.user_metadata?.journal_prefs as
-      | Partial<JournalStylePrefs>
-      | undefined;
+      const cloudPrefs = user.user_metadata?.journal_prefs as
+        | Partial<JournalStylePrefs>
+        | undefined;
 
-    let localCachedPrefs: Partial<JournalStylePrefs> = {};
-    if (typeof window !== "undefined") {
-      try {
-        localCachedPrefs = JSON.parse(
-          localStorage.getItem(`moonday_journal_prefs_${user.id}`) || "{}",
-        );
-      } catch {}
-    }
-
-    const resolvedDefaults: JournalStylePrefs = {
-      ...DEFAULT_STYLE_PREFS,
-      ...localCachedPrefs,
-      ...(cloudPrefs || {}),
-      fontSizePx:
-        typeof cloudPrefs?.fontSizePx === "number"
-          ? cloudPrefs.fontSizePx
-          : typeof localCachedPrefs?.fontSizePx === "number"
-            ? localCachedPrefs.fontSizePx
-            : DEFAULT_STYLE_PREFS.fontSizePx,
-    };
-    setUserDefaultPrefs(resolvedDefaults);
-    if (!isComposingRef.current) {
-      applyStylePrefsToState(resolvedDefaults);
-    }
-
-    const { data } = await supabase
-      .from("personal_notes")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("entry_date", { ascending: false })
-      .order("created_at", { ascending: false });
-
-    if (data) {
-      setNotes(data);
-      writeInstantCache("journal_notes", data);
-
-      data.forEach((n: any) => {
-        const entryPrefs = extractStyleFromTags(n.tags, DEFAULT_STYLE_PREFS);
-        ensureGoogleFontsLoaded(
-          entryPrefs.fontFamilyId,
-          entryPrefs.customFontName,
-        );
-      });
-
-      if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
-        hasHydratedUrlEntryRef.current = true;
-        const params = new URLSearchParams(window.location.search);
-        const urlEntryId = params.get("entry");
-        const urlMode = params.get("mode");
-
-        if (urlEntryId) {
-          const matched = data.find(
-            (n: any) => String(n.id) === String(urlEntryId),
+      let localCachedPrefs: Partial<JournalStylePrefs> = {};
+      if (typeof window !== "undefined") {
+        try {
+          localCachedPrefs = JSON.parse(
+            localStorage.getItem(`moonday_journal_prefs_${user.id}`) || "{}",
           );
-          if (matched) {
-            if (urlMode === "edit") {
-              openEditor(matched, { skipHistory: true });
-              syncBrowserHistory(
-                {
-                  id: matched.id,
-                  title: matched.title,
-                  entry_date: matched.entry_date,
-                },
-                "edit",
-                true,
-              );
-            } else {
-              openReader(matched, { skipHistory: true });
-              syncBrowserHistory(
-                {
-                  id: matched.id,
-                  title: matched.title,
-                  entry_date: matched.entry_date,
-                },
-                "read",
-                true,
-              );
+        } catch {}
+      }
+
+      const resolvedDefaults: JournalStylePrefs = {
+        ...DEFAULT_STYLE_PREFS,
+        ...localCachedPrefs,
+        ...(cloudPrefs || {}),
+        fontSizePx:
+          typeof cloudPrefs?.fontSizePx === "number"
+            ? cloudPrefs.fontSizePx
+            : typeof localCachedPrefs?.fontSizePx === "number"
+              ? localCachedPrefs.fontSizePx
+              : DEFAULT_STYLE_PREFS.fontSizePx,
+      };
+      setUserDefaultPrefs(resolvedDefaults);
+      if (!isComposingRef.current) {
+        applyStylePrefsToState(resolvedDefaults);
+      }
+
+      let queryRes = await supabase
+        .from("personal_notes")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("is_pinned", { ascending: false })
+        .order("pinned_at", { ascending: false, nullsFirst: false })
+        .order("entry_date", { ascending: false })
+        .order("created_at", { ascending: false });
+
+      if (queryRes.error) {
+        queryRes = await supabase
+          .from("personal_notes")
+          .select("*")
+          .eq("user_id", user.id)
+          .order("entry_date", { ascending: false })
+          .order("created_at", { ascending: false });
+      }
+
+      const data = queryRes.data as JournalEntry[] | null;
+
+      if (data) {
+        let hydratedRows = data;
+
+        if (typeof window !== "undefined") {
+          try {
+            const rawLegacyStar = localStorage.getItem(
+              "moonday_starred_journals",
+            );
+            const rawLegacyPin = localStorage.getItem(
+              "moonday_pinned_journals",
+            );
+
+            if (rawLegacyStar || rawLegacyPin) {
+              const legacyStars: Record<string, boolean> = rawLegacyStar
+                ? JSON.parse(rawLegacyStar)
+                : {};
+              const legacyPins: Record<string, boolean> = rawLegacyPin
+                ? JSON.parse(rawLegacyPin)
+                : {};
+              const nowIso = new Date().toISOString();
+
+              const toStarIds = hydratedRows
+                .filter((n) => legacyStars[n.id] && !n.is_starred)
+                .map((n) => n.id);
+              const toPinIds = hydratedRows
+                .filter((n) => legacyPins[n.id] && !n.is_pinned)
+                .map((n) => n.id);
+
+              await Promise.all([
+                toStarIds.length > 0
+                  ? supabase
+                      .from("personal_notes")
+                      .update({ is_starred: true })
+                      .in("id", toStarIds)
+                      .eq("user_id", user.id)
+                  : Promise.resolve(),
+                toPinIds.length > 0
+                  ? supabase
+                      .from("personal_notes")
+                      .update({ is_pinned: true, pinned_at: nowIso })
+                      .in("id", toPinIds)
+                      .eq("user_id", user.id)
+                  : Promise.resolve(),
+              ]);
+
+              if (toStarIds.length > 0 || toPinIds.length > 0) {
+                hydratedRows = hydratedRows.map((n) => ({
+                  ...n,
+                  is_starred: n.is_starred || toStarIds.includes(n.id),
+                  is_pinned: n.is_pinned || toPinIds.includes(n.id),
+                  pinned_at:
+                    n.pinned_at || (toPinIds.includes(n.id) ? nowIso : null),
+                }));
+              }
+
+              localStorage.removeItem("moonday_starred_journals");
+              localStorage.removeItem("moonday_pinned_journals");
             }
-          } else {
-            syncBrowserHistory(null, null, true);
+          } catch {}
+        }
+
+        setNotes(hydratedRows);
+        writeInstantCache("journal_notes", hydratedRows);
+
+        hydratedRows.forEach((n) => {
+          const entryPrefs = extractStyleFromTags(n.tags, DEFAULT_STYLE_PREFS);
+          ensureGoogleFontsLoaded(
+            entryPrefs.fontFamilyId,
+            entryPrefs.customFontName,
+          );
+        });
+
+        if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
+          hasHydratedUrlEntryRef.current = true;
+          const params = new URLSearchParams(window.location.search);
+          const urlEntryId = params.get("entry");
+          const urlMode = params.get("mode");
+
+          if (urlEntryId) {
+            const matched = hydratedRows.find(
+              (n) => String(n.id) === String(urlEntryId),
+            );
+            if (matched) {
+              if (urlMode === "edit") {
+                openEditor(matched, { skipHistory: true });
+                syncBrowserHistory(
+                  {
+                    id: matched.id,
+                    title: matched.title,
+                    entry_date: matched.entry_date,
+                  },
+                  "edit",
+                  true,
+                );
+              } else {
+                openReader(matched, { skipHistory: true });
+                syncBrowserHistory(
+                  {
+                    id: matched.id,
+                    title: matched.title,
+                    entry_date: matched.entry_date,
+                  },
+                  "read",
+                  true,
+                );
+              }
+            } else {
+              syncBrowserHistory(null, null, true);
+            }
+          } else if (urlMode === "new") {
+            resetComposer();
+            setIsComposing(true);
+            syncBrowserHistory(null, "new", true);
           }
-        } else if (urlMode === "new") {
-          resetComposer();
-          setIsComposing(true);
-          syncBrowserHistory(null, "new", true);
         }
       }
+    } catch (err) {
+      console.error("Failed to fetch journals:", err);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [
     supabase,
     applyStylePrefsToState,
@@ -4673,9 +5085,14 @@ useEffect(() => {
   ]);
 
   useEffect(() => {
-    fetchNotes();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void fetchNotes();
+    });
+    return () => {
+      active = false;
+    };
   }, [fetchNotes]);
-
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4686,7 +5103,7 @@ useEffect(() => {
 
       if (urlEntryId) {
         const matched = notesRef.current.find(
-          (n: any) => String(n.id) === String(urlEntryId),
+          (n) => String(n.id) === String(urlEntryId),
         );
         if (matched) {
           if (urlMode === "edit") {
@@ -4713,7 +5130,6 @@ useEffect(() => {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [openEditor, openReader, resetComposer]);
-
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4743,31 +5159,40 @@ useEffect(() => {
     async function restoreUnsavedDraft() {
       const existing = await checkExistingDraft();
       if (existing && existing.payload) {
-        const p = existing.payload as Record<string, any>;
-        if (p.content || p.title) {
-          const draftTags = Array.isArray(p.tags) ? p.tags : [];
-          const restoredTitle =
-            p.title === "Untitled Entry" ? "" : p.title || "";
+        const p = existing.payload as Record<string, unknown>;
+        const rawTitle = typeof p.title === "string" ? p.title : "";
+        const rawContent = typeof p.content === "string" ? p.content : "";
+        if (rawContent || rawTitle) {
+          const draftTags = Array.isArray(p.tags)
+            ? p.tags.filter((t): t is string => typeof t === "string")
+            : [];
+          const restoredTitle = rawTitle === "Untitled Entry" ? "" : rawTitle;
           setEntryDate(existing.date || format(new Date(), "yyyy-MM-dd"));
           setTitle(restoredTitle);
-          setContent(p.content || "");
+          setContent(rawContent);
           setTags(draftTags);
           applyStylePrefsToState(
             extractStyleFromTags(draftTags, userDefaultPrefsRef.current),
           );
           setEditingId(existing.recordId || null);
-          if (p.created_at) {
+          if (typeof p.created_at === "string") {
             setCurrentCreatedAt(p.created_at);
             draftCreatedAtRef.current = p.created_at;
           }
-          if (p.updated_at) {
+          if (typeof p.updated_at === "string") {
             setCurrentUpdatedAt(p.updated_at);
           }
-          setEditorSyncKey(`draft-${Date.now()}`);
+          setEditorSyncKey(
+            (prev) => `draft-${(Number(prev.split("-").pop()) || 0) + 1}`,
+          );
           setIsComposing(true);
           if (existing.recordId) {
             syncBrowserHistory(
-              { id: existing.recordId, title: restoredTitle },
+              {
+                id: existing.recordId,
+                title: restoredTitle,
+                entry_date: existing.date,
+              },
               "edit",
               true,
             );
@@ -4806,11 +5231,18 @@ useEffect(() => {
         styleOverride || currentStylePrefs,
       );
 
+      const existingNote = editingId
+        ? notesRef.current.find((n) => n.id === editingId)
+        : null;
+
       return {
         id: editingId || undefined,
         title: currentTitle || "Untitled Reflection",
         content: currentContent,
         tags: mergedTags,
+        is_pinned: Boolean(existingNote?.is_pinned),
+        is_starred: Boolean(existingNote?.is_starred),
+        pinned_at: existingNote?.pinned_at ?? null,
         created_at: timestamps.created_at,
         updated_at: timestamps.updated_at,
       };
@@ -4903,7 +5335,7 @@ useEffect(() => {
     setTitle(nextTitle);
     setContent(nextContent);
     setTags(nextTags);
-    setEditorSyncKey(`tpl-${tpl.id}-${Date.now()}`);
+    setEditorSyncKey((prev) => `tpl-${tpl.id}-${(Number(prev.split("-").pop()) || 0) + 1}`);
     setShowTemplateModal(false);
     setOpenComposerPanels((p) => ({ ...p, templates: false }));
     if (!isComposing) {
@@ -4921,7 +5353,7 @@ useEffect(() => {
       ? `${content}${promptBlock}`
       : promptBlock;
     setContent(nextContent);
-    setEditorSyncKey(`prompt-${Date.now()}`);
+    setEditorSyncKey((prev) => `prompt-${(Number(prev.split("-").pop()) || 0) + 1}`);
     triggerAutosave(generatePayload(title, nextContent, tags), false);
   };
 
@@ -4975,14 +5407,19 @@ useEffect(() => {
           title: payload.title,
           content: payload.content,
           tags: payload.tags,
+          is_pinned: payload.is_pinned,
+          is_starred: payload.is_starred,
+          pinned_at: payload.pinned_at,
           created_at: payload.created_at,
           updated_at: payload.updated_at,
         };
-        setNotes((prev) =>
-          editingId
+        setNotes((prev) => {
+          const next = editingId
             ? prev.map((n) => (n.id === editingId ? offlineEntry : n))
-            : [offlineEntry, ...prev],
-        );
+            : [offlineEntry, ...prev];
+          writeInstantCache("journal_notes", next);
+          return next;
+        });
         selectSoundscape("off");
         setIsComposing(false);
         setIsZenMode(false);
@@ -5007,6 +5444,12 @@ useEffect(() => {
       return;
     }
 
+    setNotes((prev) => {
+      const next = prev.filter((n) => n.id !== id);
+      writeInstantCache("journal_notes", next);
+      return next;
+    });
+
     if (readingNote?.id === id) {
       closeReader();
     }
@@ -5029,7 +5472,7 @@ useEffect(() => {
     syncBrowserHistory(null, null);
   };
 
-  const handleExportEntryMarkdown = (note: any) => {
+  const handleExportEntryMarkdown = (note: JournalEntry) => {
     const plain = stripHtmlToText(note.content);
     const visibleTags = (note.tags || []).filter(
       (t: string) => !isInternalTag(t),
@@ -5083,7 +5526,7 @@ useEffect(() => {
     URL.revokeObjectURL(url);
   };
 
-  const handleCopyEntry = async (note: any) => {
+  const handleCopyEntry = async (note: JournalEntry) => {
     const plain = `${note.title}\n(${note.entry_date})\n\n${stripHtmlToText(note.content)}`;
     try {
       await navigator.clipboard.writeText(plain);
@@ -5145,17 +5588,19 @@ useEffect(() => {
       };
     });
 
-    const starredCount = notes.filter((n) => starredIds[n.id]).length;
+    const starredCount = notes.filter((n) => Boolean(n.is_starred)).length;
+    const pinnedCount = notes.filter((n) => Boolean(n.is_pinned)).length;
 
     return {
       totalEntries: notes.length,
       totalWords,
       streak,
       starredCount,
+      pinnedCount,
       heatmapDays,
       auraCounts,
     };
-  }, [notes, starredIds]);
+  }, [notes]);
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -5185,7 +5630,8 @@ useEffect(() => {
     const q = searchTerm.toLowerCase().trim();
 
     const filtered = notes.filter((n) => {
-      if (onlyStarred && !starredIds[n.id]) return false;
+      if (onlyStarred && !n.is_starred) return false;
+      if (onlyPinned && !n.is_pinned) return false;
       if (selectedMonth !== "all" && !n.entry_date?.startsWith(selectedMonth)) {
         return false;
       }
@@ -5216,15 +5662,31 @@ useEffect(() => {
     });
 
     return [...filtered].sort((a, b) => {
-      const aPinned = pinnedIds[a.id] ? 1 : 0;
-      const bPinned = pinnedIds[b.id] ? 1 : 0;
+      const aPinned = a.is_pinned ? 1 : 0;
+      const bPinned = b.is_pinned ? 1 : 0;
       if (aPinned !== bPinned) return bPinned - aPinned;
+      if (aPinned && bPinned) {
+        const pinDiff = String(b.pinned_at || "").localeCompare(
+          String(a.pinned_at || ""),
+        );
+        if (pinDiff !== 0) return pinDiff;
+      }
 
       if (sortBy === "newest") {
-        return (b.entry_date || "").localeCompare(a.entry_date || "");
+        const dateDiff = (b.entry_date || "").localeCompare(a.entry_date || "");
+        return dateDiff !== 0
+          ? dateDiff
+          : String(b.created_at || "").localeCompare(
+              String(a.created_at || ""),
+            );
       }
       if (sortBy === "oldest") {
-        return (a.entry_date || "").localeCompare(b.entry_date || "");
+        const dateDiff = (a.entry_date || "").localeCompare(b.entry_date || "");
+        return dateDiff !== 0
+          ? dateDiff
+          : String(a.created_at || "").localeCompare(
+              String(b.created_at || ""),
+            );
       }
       if (sortBy === "longest") {
         return getWordCount(b.content || "") - getWordCount(a.content || "");
@@ -5245,9 +5707,181 @@ useEffect(() => {
     lengthFilter,
     sortBy,
     onlyStarred,
-    starredIds,
-    pinnedIds,
+    onlyPinned,
   ]);
+  const readingNoteIndex = useMemo(() => {
+    if (!readingNote) return -1;
+    return processedNotes.findIndex((n) => n.id === readingNote.id);
+  }, [processedNotes, readingNote]);
+  const prevReadingNote =
+    readingNoteIndex > 0 ? processedNotes[readingNoteIndex - 1] : null;
+  const nextReadingNote =
+    readingNoteIndex >= 0 && readingNoteIndex < processedNotes.length - 1
+      ? processedNotes[readingNoteIndex + 1]
+      : null;
+  const toggleReaderSpeech = useCallback(() => {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      !readingNote
+    ) {
+      return;
+    }
+    if (readerSpeaking) {
+      window.speechSynthesis.cancel();
+      setReaderSpeaking(false);
+      return;
+    }
+    const plain = [
+      readingNote.title || "",
+      stripHtmlToText(readingNote.content || ""),
+    ]
+      .filter(Boolean)
+      .join(". ");
+    if (!plain.trim()) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(plain);
+    utterance.rate = 0.94;
+    utterance.onend = () => setReaderSpeaking(false);
+    utterance.onerror = () => setReaderSpeaking(false);
+    setReaderSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  }, [readerSpeaking, readingNote]);
+  const handleReaderScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      if (maxScroll <= 8) {
+        setReaderProgress(0);
+        return;
+      }
+      const pct = Math.min(100, Math.max(0, (el.scrollTop / maxScroll) * 100));
+      setReaderProgress(pct);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!readingNote || typeof window === "undefined") return;
+    const handleArrowNav = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft" && prevReadingNote) {
+        e.preventDefault();
+        openReader(prevReadingNote);
+      } else if (e.key === "ArrowRight" && nextReadingNote) {
+        e.preventDefault();
+        openReader(nextReadingNote);
+      }
+    };
+    window.addEventListener("keydown", handleArrowNav);
+    return () => window.removeEventListener("keydown", handleArrowNav);
+  }, [readingNote, prevReadingNote, nextReadingNote, openReader]);
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+  useEffect(() => {
+    if (readingNote?.id) {
+      readerScrollRef.current?.scrollTo({ top: 0 });
+    }
+  }, [readingNote?.id]);
+  const readerMeta = useMemo(() => {
+    if (!readingNote) return null;
+    const parsedDate = safeParseDate(readingNote.entry_date);
+    const words = getWordCount(readingNote.content || "");
+    const mins = getReadingTimeMinutes(words);
+    const prefs = extractStyleFromTags(readingNote.tags, DEFAULT_STYLE_PREFS);
+    const fontCss = resolveFontCss(prefs.fontFamilyId, prefs.customFontName);
+    const fontLabel =
+      prefs.fontFamilyId === "custom" && prefs.customFontName
+        ? prefs.customFontName
+        : FONT_FAMILIES.find((f) => f.id === prefs.fontFamilyId)?.label ||
+          "Literary Serif";
+    const baseFontPx = resolveFontSizePx(prefs.fontFamilyId, prefs.fontSizePx);
+    const fontSizePx = Math.max(
+      14,
+      Math.min(34, baseFontPx + readerFontOffset),
+    );
+    const linePx = Math.max(
+      28,
+      Math.round(fontSizePx * (Number(prefs.lineSpacing) || 1.8)),
+    );
+    const rTags = Array.isArray(readingNote.tags) ? readingNote.tags : [];
+    const mood = MOOD_AURAS.find((m) => rTags.includes(m.tag));
+    const phase = CYCLE_SEASONS.find((p) => rTags.includes(p.tag));
+    const weather = WEATHER_STAMPS.find((w) => rTags.includes(w.tag));
+    const energy = ENERGY_LEVELS.find((en) => rTags.includes(en.tag));
+    const visibleTags = rTags.filter((t: string) => !isInternalTag(t));
+    const hasStationeryPaper = prefs.paperStyle !== "blank";
+    let stationerySurfaceStyle: React.CSSProperties = {};
+    if (readerShowPaper && hasStationeryPaper) {
+      if (prefs.paperStyle === "ruled") {
+        stationerySurfaceStyle = {
+          backgroundImage:
+            "linear-gradient(to bottom, rgba(165, 95, 120, 0.16) 1px, transparent 1px)",
+          backgroundSize: `100% ${linePx}px`,
+          backgroundAttachment: "local",
+        };
+      } else if (prefs.paperStyle === "cornell") {
+        stationerySurfaceStyle = {
+          backgroundImage:
+            "linear-gradient(to right, transparent 48px, rgba(217, 144, 168, 0.35) 48px, rgba(217, 144, 168, 0.35) 50px, transparent 50px), linear-gradient(to bottom, rgba(165, 95, 120, 0.16) 1px, transparent 1px)",
+          backgroundSize: `100% 100%, 100% ${linePx}px`,
+          backgroundAttachment: "local",
+        };
+      } else if (prefs.paperStyle === "dots") {
+        stationerySurfaceStyle = {
+          backgroundImage:
+            "radial-gradient(circle, rgba(165, 95, 120, 0.28) 1.2px, transparent 1.2px)",
+          backgroundSize: `${linePx}px ${linePx}px`,
+          backgroundAttachment: "local",
+        };
+      } else if (prefs.paperStyle === "grid") {
+        stationerySurfaceStyle = {
+          backgroundImage:
+            "linear-gradient(to right, rgba(165, 95, 120, 0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(165, 95, 120, 0.16) 1px, transparent 1px)",
+          backgroundSize: `${linePx}px ${linePx}px`,
+          backgroundAttachment: "local",
+        };
+      } else if (prefs.paperStyle === "linen") {
+        stationerySurfaceStyle = {
+          backgroundImage:
+            "linear-gradient(to bottom, rgba(165, 95, 120, 0.14) 1px, transparent 1px), repeating-linear-gradient(45deg, transparent, transparent 11px, rgba(165, 95, 120, 0.05) 11px, rgba(165, 95, 120, 0.05) 12px)",
+          backgroundSize: `100% ${linePx}px, auto`,
+          backgroundAttachment: "local",
+        };
+      }
+    }
+    return {
+      cleanContent: sanitizeReaderProseHtml(readingNote.content || ""),
+      parsedDate,
+      words,
+      mins,
+      prefs,
+      fontCss,
+      fontLabel,
+      fontSizePx,
+      mood,
+      phase,
+      weather,
+      energy,
+      visibleTags,
+      hasStationeryPaper,
+      stationerySurfaceStyle,
+    };
+  }, [readingNote, readerFontOffset, readerShowPaper]);
+
+
 
   const filteredTemplates = useMemo(() => {
     const q = templateSearch.toLowerCase().trim();
@@ -5277,7 +5911,7 @@ useEffect(() => {
   };
 
   return (
-    <div className="animate-in fade-in duration-300 max-w-[1240px] mx-auto pb-16 text-ink">
+    <div className="animate-in fade-in duration-300 max-w-310 mx-auto pb-16 text-ink">
       <NetworkStatusBanner
         isOnline={isOnline}
         conflict={conflict}
@@ -5348,7 +5982,7 @@ useEffect(() => {
 
                 resetComposer();
                 setContent(promptBlock);
-                setEditorSyncKey(`prompt-new-${Date.now()}`);
+                setEditorSyncKey((prev) => `prompt-new-${(Number(prev.split("-").pop()) || 0) + 1}`);
                 setIsComposing(true);
                 syncBrowserHistory(null, "new");
               }}
@@ -5458,7 +6092,7 @@ useEffect(() => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-12 sm:grid-cols-[repeat(28,minmax(0,1fr))] gap-1.5 pt-1">
+              <div className="grid grid-cols-12 sm:grid-cols-28 gap-1.5 pt-1">
                 {journalStats.heatmapDays.map((cell) => {
                   const intensityClass =
                     cell.words === 0
@@ -5564,12 +6198,12 @@ useEffect(() => {
         <div
           className={
             isZenMode
-              ? "fixed inset-0 z-[80] bg-[var(--bg)] overflow-y-auto p-4 sm:p-8 md:p-10 animate-in fade-in duration-200"
+              ? "fixed inset-0 z-80 bg-(--bg) overflow-y-auto p-4 sm:p-8 md:p-10 animate-in fade-in duration-200"
               : ""
           }
         >
           {isZenMode && (
-            <div className="max-w-[1040px] mx-auto mb-3">
+            <div className="max-w-260 mx-auto mb-3">
               <NetworkStatusBanner
                 isOnline={isOnline}
                 conflict={conflict}
@@ -5582,7 +6216,7 @@ useEffect(() => {
           <form
             onSubmit={handleSave}
             className={`bg-white border border-[#d990a8]/60 rounded-3xl p-5 sm:p-8 shadow-[0_16px_48px_-16px_rgba(165,95,120,0.18)] mb-8 animate-in fade-in duration-200 ${
-              isZenMode ? "max-w-[1040px] mx-auto" : ""
+              isZenMode ? "max-w-260 mx-auto" : ""
             }`}
           >
             {/* Header Bar */}
@@ -5636,7 +6270,7 @@ useEffect(() => {
                     onChange={(e) =>
                       selectSoundscape(e.target.value as SoundscapeMode)
                     }
-                    className="bg-transparent border-0 outline-none text-[11px] font-bold text-ink cursor-pointer max-w-[155px] truncate"
+                    className="bg-transparent border-0 outline-none text-[11px] font-bold text-ink cursor-pointer max-w-38.75 truncate"
                   >
                     <option value="off">Ambience: Off</option>
                     <option value="rain">Soft Rain</option>
@@ -5830,7 +6464,6 @@ useEffect(() => {
 
             {!isZenMode && (
               <div className="space-y-2.5 mb-4">
-
                 {/* 1. Templates & Prompts Dropdown */}
 
                 <StudioDropdown
@@ -6232,6 +6865,28 @@ useEffect(() => {
                     }`}
                   />
                   <span>Starred</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyPinned((p) => !p)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold border transition-all cursor-pointer ${
+                    onlyPinned
+                      ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]"
+                      : "bg-[#fcf9fa] text-muted border-line hover:text-ink"
+                  }`}
+                >
+                  <Pin
+                    className={`w-3.5 h-3.5 ${
+                      onlyPinned ? "fill-[#a55f78] text-[#a55f78]" : ""
+                    }`}
+                  />
+                  <span>
+                    Pinned
+                    {journalStats.pinnedCount > 0
+                      ? ` (${journalStats.pinnedCount})`
+                      : ""}
+                  </span>
                 </button>
 
                 <div className="flex items-center gap-1.5 bg-[#fcf9fa] border border-line rounded-xl px-3 py-2 text-[12px] font-bold text-ink">
@@ -6674,7 +7329,7 @@ useEffect(() => {
                           fontSize: `${noteFontSizePx}px`,
                           lineHeight: noteStyle.lineSpacing,
                         }}
-                        className={`text-ink/90 mb-3 overflow-hidden break-words [&_hr]:my-3 [&_hr]:border-line [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_a]:text-[#d990a8] [&_a]:underline [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5 [&_blockquote]:border-l-3 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-3 [&_blockquote]:italic ${
+                        className={`text-ink/90 mb-3 overflow-hidden wrap-break-word [&_hr]:my-3 [&_hr]:border-line [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_a]:text-[#d990a8] [&_a]:underline [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5 [&_blockquote]:border-l-3 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-3 [&_blockquote]:italic ${
                           !isExpanded ? "line-clamp-3" : ""
                         }`}
                       />
@@ -6760,14 +7415,16 @@ useEffect(() => {
               <h3 className="text-[16px] font-extrabold text-ink mb-1">
                 {searchTerm ||
                 onlyStarred ||
+                onlyPinned ||
                 selectedMonth !== "all" ||
                 selectedAuraFilter !== "all"
                   ? "No matching reflections found"
                   : "Your literary sanctuary awaits"}
               </h3>
-              <p className="text-[13px] text-muted max-w-[380px] mx-auto mb-5">
+              <p className="text-[13px] text-muted max-w-95 mx-auto mb-5">
                 {searchTerm ||
                 onlyStarred ||
+                onlyPinned ||
                 selectedMonth !== "all" ||
                 selectedAuraFilter !== "all"
                   ? "Try clearing your active filters or searching for a different keyword."
@@ -6776,6 +7433,7 @@ useEffect(() => {
               <div className="flex items-center justify-center gap-2.5">
                 {(searchTerm ||
                   onlyStarred ||
+                  onlyPinned ||
                   selectedMonth !== "all" ||
                   selectedAuraFilter !== "all") && (
                   <button
@@ -6783,6 +7441,7 @@ useEffect(() => {
                     onClick={() => {
                       setSearchTerm("");
                       setOnlyStarred(false);
+                      setOnlyPinned(false);
                       setSelectedMonth("all");
                       setSelectedAuraFilter("all");
                       setLengthFilter("all");
@@ -6808,12 +7467,12 @@ useEffect(() => {
       {/* 6.TEMPLATE LIBRARY MODAL */}
 
       {showTemplateModal && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 sm:p-6">
+        <div className="fixed inset-0 z-95 flex items-center justify-center p-4 sm:p-6">
           <div
             onClick={() => setShowTemplateModal(false)}
             className="absolute inset-0 bg-ink/40 backdrop-blur-xs animate-in fade-in duration-200"
           />
-          <div className="relative bg-white border border-line rounded-3xl max-w-[980px] w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 text-ink">
+          <div className="relative bg-white border border-line rounded-3xl max-w-245 w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 text-ink">
             <div className="p-5 sm:p-6 border-b border-line flex items-start justify-between gap-4">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[#a55f78] mb-1">
@@ -6916,169 +7575,386 @@ useEffect(() => {
         </div>
       )}
 
-      {/* 7.SANCTUARY READER MODAL */}
-      
-      {readingNote && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 sm:p-6">
+      {/* 7. SANCTUARY READER MODAL — EDITORIAL FOLIO EDITION */}
+      {readingNote && readerMeta && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Sanctuary Reader: ${readingNote.title || "Untitled Reflection"}`}
+          className="fixed inset-0 z-90 flex items-center justify-center p-2.5 sm:p-6 md:p-8"
+        >
+          {/* Atmospheric Backdrop */}
           <div
             onClick={() => closeReader()}
-            className="absolute inset-0 bg-ink/40 backdrop-blur-xs animate-in fade-in duration-200"
+            className="absolute inset-0 bg-ink/55 backdrop-blur-md animate-in fade-in duration-250"
           />
-          <div className="relative bg-white border border-line rounded-3xl max-w-[760px] w-full max-h-[86vh] overflow-y-auto p-6 sm:p-10 shadow-2xl animate-in zoom-in-95 duration-200 text-ink">
-            <div className="flex items-start justify-between gap-4 pb-5 mb-6 border-b border-line">
-              <div>
-                <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-[#a55f78] mb-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#d990a8]" />
-                  <span>
-                    {format(
-                      safeParseDate(readingNote.entry_date),
-                      "EEEE, MMMM d, yyyy",
-                    )}
+          {/* Luxury Editorial Folio Container */}
+          <div
+            className={`relative bg-white border border-line rounded-3xl w-full ${
+              readerWide ? "max-w-5xl" : "max-w-3xl"
+            } max-h-[92vh] flex flex-col overflow-hidden shadow-[0_32px_90px_-20px_rgba(32,16,24,0.45),0_0_0_1px_rgba(217,144,168,0.14)] animate-in zoom-in-95 fade-in duration-250 transition-[max-width] text-ink`}
+          >
+            {/* Reading Progress Hairline */}
+            <div className="h-0.75 w-full bg-white shrink-0 overflow-hidden">
+              <div
+                className="h-full bg-linear-to-r from-[#d990a8] via-[#a55f78] to-[#d990a8] transition-[width] duration-150 ease-out"
+                style={{ width: `${readerProgress}%` }}
+              />
+            </div>
+            {/* Sticky Top Utility Chrome */}
+            <div className="px-4 sm:px-6 py-3 bg-white border-b border-line/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              {/* Left: Page-Flip Controls & Folio Counter */}
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center rounded-xl bg-white border border-line p-0.5 shadow-2xs">
+                  <button
+                    type="button"
+                    disabled={!prevReadingNote}
+                    onClick={() => prevReadingNote && openReader(prevReadingNote)}
+                    title={
+                      prevReadingNote
+                        ? `Previous: ${prevReadingNote.title || "Untitled"} (←)`
+                        : "First entry"
+                    }
+                    className="p-1.5 rounded-lg text-muted hover:text-[#a55f78] hover:bg-[#fff0f3] disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-2 text-[11px] font-bold text-muted tabular-nums select-none">
+                    {readingNoteIndex >= 0
+                      ? `${readingNoteIndex + 1} / ${processedNotes.length}`
+                      : "Folio"}
                   </span>
-                  <span>•</span>
-                  <span>
-                    {getWordCount(readingNote.content || "")} words (~
-                    {getReadingTimeMinutes(
-                      getWordCount(readingNote.content || ""),
-                    )}{" "}
-                    min read)
-                  </span>
+                  <button
+                    type="button"
+                    disabled={!nextReadingNote}
+                    onClick={() => nextReadingNote && openReader(nextReadingNote)}
+                    title={
+                      nextReadingNote
+                        ? `Next: ${nextReadingNote.title || "Untitled"} (→)`
+                        : "Last entry"
+                    }
+                    className="p-1.5 rounded-lg text-muted hover:text-[#a55f78] hover:bg-[#fff0f3] disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <h2 className="text-[22px] sm:text-[26px] font-extrabold text-ink tracking-tight">
-                  {readingNote.title || "Untitled Reflection"}
-                </h2>
-
-                {(() => {
-                  const rTags = Array.isArray(readingNote.tags)
-                    ? readingNote.tags
-                    : [];
-                  const rMood = MOOD_AURAS.find((m) => rTags.includes(m.tag));
-                  const rPhase = CYCLE_SEASONS.find((p) =>
-                    rTags.includes(p.tag),
-                  );
-                  const rWeather = WEATHER_STAMPS.find((w) =>
-                    rTags.includes(w.tag),
-                  );
-                  const rEnergy = ENERGY_LEVELS.find((en) =>
-                    rTags.includes(en.tag),
-                  );
-                  if (!rMood && !rPhase && !rWeather && !rEnergy) return null;
-                  return (
-                    <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                      {rMood && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                {readingNote.is_pinned && (
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2]">
+                    <Pin className="w-2.5 h-2.5 fill-[#a55f78]" />
+                    <span>Pinned</span>
+                  </span>
+                )}
+              </div>
+              {/* Right: Reader Studio Controls */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleReaderSpeech}
+                  title={readerSpeaking ? "Stop reading aloud" : "Listen to reflection"}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                    readerSpeaking
+                      ? "bg-[#a55f78] text-white border-[#a55f78]"
+                      : "bg-white text-muted border-line hover:text-[#a55f78] hover:border-[#d990a8]"
+                  }`}
+                >
+                  {readerSpeaking ? (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-[#a55f78]" />
+                      <span className="hidden sm:inline">Listen</span>
+                    </>
+                  )}
+                </button>
+                <div
+                  className="inline-flex items-center rounded-xl bg-white border border-line px-1 py-0.5"
+                  title="Adjust reader text size"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setReaderFontOffset((v) => Math.max(-4, v - 2))}
+                    className="px-1.5 py-1 rounded-lg text-[10.5px] font-extrabold text-muted hover:text-ink hover:bg-[#fcf9fa] cursor-pointer"
+                  >
+                    A-
+                  </button>
+                  <span className="w-px h-3 bg-line" />
+                  <button
+                    type="button"
+                    onClick={() => setReaderFontOffset((v) => Math.min(8, v + 2))}
+                    className="px-1.5 py-1 rounded-lg text-[10.5px] font-extrabold text-muted hover:text-ink hover:bg-[#fcf9fa] cursor-pointer"
+                  >
+                    A+
+                  </button>
+                </div>
+                {readerMeta.hasStationeryPaper && (
+                  <button
+                    type="button"
+                    onClick={() => setReaderShowPaper((p) => !p)}
+                    title="Toggle original stationery paper lines"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                      readerShowPaper
+                        ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]"
+                        : "bg-white text-muted border-line hover:text-ink"
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Paper</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setReaderWide((p) => !p)}
+                  title={readerWide ? "Standard book measure" : "Wide folio view"}
+                  className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-xl bg-white border border-line text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
+                >
+                  {readerWide ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <span className="w-px h-4 bg-line mx-0.5 hidden sm:inline-block" />
+                <button
+                  type="button"
+                  onClick={() => togglePinEntry(readingNote)}
+                  title={readingNote.is_pinned ? "Unpin entry" : "Pin to top"}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                    readingNote.is_pinned
+                      ? "bg-[#fff0f3] border-[#f4c2c2] text-[#a55f78]"
+                      : "bg-white border-line text-muted hover:text-[#a55f78]"
+                  }`}
+                >
+                  <Pin
+                    className={`w-3.5 h-3.5 ${
+                      readingNote.is_pinned
+                        ? "fill-[#a55f78] text-[#a55f78]"
+                        : ""
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleStarEntry(readingNote)}
+                  title={
+                    readingNote.is_starred
+                      ? "Remove star"
+                      : "Star reflection"
+                  }
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                    readingNote.is_starred
+                      ? "bg-[#fff0f3] border-[#f4c2c2] text-[#d990a8]"
+                      : "bg-white border-line text-muted hover:text-[#d990a8]"
+                  }`}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      readingNote.is_starred
+                        ? "fill-[#d990a8] text-[#d990a8]"
+                        : ""
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeReader()}
+                  title="Close reader (Esc)"
+                  className="w-8 h-8 rounded-xl bg-white border border-line flex items-center justify-center text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            {/* Scrollable Manuscript Body */}
+            <div
+              ref={readerScrollRef}
+              onScroll={handleReaderScroll}
+              style={readerMeta.stationerySurfaceStyle}
+              className="flex-1 overflow-y-auto px-6 sm:px-12 md:px-16 py-8 sm:py-11 bg-white"
+            >
+              <article
+                className={`mx-auto ${
+                  readerWide ? "max-w-4xl" : "max-w-2xl"
+                }`}
+              >
+                {/* Editorial Manuscript Header */}
+                <header className="text-center pb-7 mb-8">
+                  <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-[#fff8fa] border border-[#f4c2c2] text-[#a55f78] mb-4 shadow-2xs">
+                    <SanctuaryGlyph
+                      name={readerMeta.mood ? readerMeta.mood.glyph : "journal"}
+                      className="w-5 h-5"
+                      color={readerMeta.mood ? readerMeta.mood.color : "#a55f78"}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#a55f78] mb-3">
+                    <span>{format(readerMeta.parsedDate, "EEEE")}</span>
+                    <span className="opacity-45">•</span>
+                    <span>{format(readerMeta.parsedDate, "MMMM d, yyyy")}</span>
+                  </div>
+                  <h2
+                    style={{ fontFamily: readerMeta.fontCss }}
+                    className="text-[28px] sm:text-[36px] font-bold text-ink tracking-tight leading-[1.18] wrap-break-word"
+                  >
+                    {readingNote.title || "Untitled Reflection"}
+                  </h2>
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11.5px] font-medium text-muted mt-3.5 tabular-nums">
+                    <span>{readerMeta.words.toLocaleString()} words</span>
+                    <span className="opacity-40">•</span>
+                    <span>~{readerMeta.mins} min read</span>
+                    <span className="opacity-40">•</span>
+                    <span>{readerMeta.fontLabel}</span>
+                  </div>
+                  {(readerMeta.mood ||
+                    readerMeta.phase ||
+                    readerMeta.weather ||
+                    readerMeta.energy) && (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 mt-4">
+                      {readerMeta.mood && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#fcf9fa] border border-line text-ink/85">
                           <SanctuaryGlyph
-                            name={rMood.glyph}
+                            name={readerMeta.mood.glyph}
                             className="w-3.5 h-3.5"
-                            color={rMood.color}
+                            color={readerMeta.mood.color}
                           />
-                          <span>{rMood.label}</span>
+                          <span>{readerMeta.mood.label}</span>
                         </span>
                       )}
-                      {rPhase && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                      {readerMeta.phase && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#fcf9fa] border border-line text-ink/85">
                           <SanctuaryGlyph
-                            name={rPhase.glyph}
+                            name={readerMeta.phase.glyph}
                             className="w-3.5 h-3.5"
                             color="#a55f78"
                           />
-                          <span>{rPhase.label}</span>
+                          <span>{readerMeta.phase.label}</span>
                         </span>
                       )}
-                      {rWeather && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                      {readerMeta.weather && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#fcf9fa] border border-line text-ink/85">
                           <SanctuaryGlyph
-                            name={rWeather.glyph}
+                            name={readerMeta.weather.glyph}
                             className="w-3.5 h-3.5"
                             color="#a55f78"
                           />
-                          <span>{rWeather.label}</span>
+                          <span>{readerMeta.weather.label}</span>
                         </span>
                       )}
-                      {rEnergy && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-[#fcf9fa] border border-line text-muted">
+                      {readerMeta.energy && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#fcf9fa] border border-line text-ink/85">
                           <SanctuaryGlyph
-                            name={rEnergy.glyph}
+                            name={readerMeta.energy.glyph}
                             className="w-3.5 h-3.5"
                             color="#a55f78"
                           />
-                          <span>{rEnergy.label}</span>
+                          <span>{readerMeta.energy.label}</span>
                         </span>
                       )}
                     </div>
-                  );
-                })()}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => closeReader()}
-                className="w-9 h-9 rounded-full bg-[#fcf9fa] border border-line flex items-center justify-center text-muted hover:text-ink cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {(() => {
-              const readerPrefs = extractStyleFromTags(
-                readingNote.tags,
-                DEFAULT_STYLE_PREFS,
-              );
-              const readerFontSizePx = resolveFontSizePx(
-                readerPrefs.fontFamilyId,
-                readerPrefs.fontSizePx,
-              );
-              return (
+                  )}
+                  <div
+                    className="flex items-center justify-center gap-3 mt-7"
+                    aria-hidden="true"
+                  >
+                    <span className="h-px flex-1 max-w-28 bg-linear-to-r from-transparent to-[#d990a8]/50" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#d990a8]" />
+                    <span className="h-px flex-1 max-w-28 bg-linear-to-l from-transparent to-[#d990a8]/50" />
+                  </div>
+                </header>
+                {/* Rich Literary Prose Canvas */}
                 <div
-                  dangerouslySetInnerHTML={{ __html: readingNote.content }}
+                  dangerouslySetInnerHTML={{ __html: readerMeta.cleanContent }}
                   style={{
-                    fontFamily: resolveFontCss(
-                      readerPrefs.fontFamilyId,
-                      readerPrefs.customFontName,
-                    ),
-                    fontSize: `${readerFontSizePx}px`,
-                    lineHeight: readerPrefs.lineSpacing,
+                    fontFamily: readerMeta.fontCss,
+                    fontSize: `${readerMeta.fontSizePx}px`,
+                    lineHeight: readerMeta.prefs.lineSpacing,
                   }}
-                  className="text-ink space-y-4 mb-8 overflow-hidden break-words [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_h2]:text-[24px] [&_h2]:font-bold [&_h3]:text-[20px] [&_h3]:font-bold [&_blockquote]:border-l-4 [&_blockquote]:border-[#d990a8] [&_blockquote]:pl-4 [&_blockquote]:italic [&_ul]:list-disc [&_ul]:ml-6 [&_ol]:list-decimal [&_ol]:ml-6 [&_a]:text-[#d990a8] [&_a]:underline"
+                  className="bg-transparent text-ink/95 space-y-4 overflow-hidden wrap-break-word [&_p]:leading-relaxed [&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_h2]:text-[1.32em] [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:mt-6 [&_h2]:mb-2 [&_h3]:text-[1.14em] [&_h3]:font-bold [&_h3]:mt-5 [&_h3]:mb-1.5 [&_blockquote]:border-l-3 [&_blockquote]:border-[#d990a8] [&_blockquote]:px-5 [&_blockquote]:py-3.5 [&_blockquote]:rounded-r-2xl [&_blockquote]:italic [&_blockquote]:my-5 [&_hr]:my-6 [&_hr]:border-line [&_ul]:list-disc [&_ul]:ml-6 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:ml-6 [&_ol]:space-y-1.5 [&_a]:text-[#a55f78] [&_a]:underline [&_a]:underline-offset-2 [&_pre]:p-4 [&_pre]:rounded-2xl [&_pre]:border [&_pre]:border-line [&_pre]:overflow-x-auto"
                 />
-              );
-            })()}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-line">
-              <div className="flex flex-wrap gap-1.5">
-                {(readingNote.tags || [])
-                  .filter((t: string) => !isInternalTag(t))
-                  .map((tag: string) => (
-                    <span
+                {/* Literary Colophon */}
+                <footer className="mt-12 pt-6 border-t border-line/60 flex flex-col items-center text-center gap-2 text-[11px] text-muted">
+                  <Feather className="w-4 h-4 text-[#d990a8]" />
+                  <span className="italic">
+                    Recorded in your MoonDay Sanctuary •{" "}
+                    {format(readerMeta.parsedDate, "MMMM d, yyyy")}
+                  </span>
+                </footer>
+              </article>
+            </div>
+            {/* Docked Editorial Action Footer */}
+            <div className="px-4 sm:px-6 py-3.5 bg-white border-t border-line flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                {readerMeta.visibleTags.length > 0 ? (
+                  readerMeta.visibleTags.map((tag: string) => (
+                    <button
                       key={tag}
-                      className="text-[11px] font-bold bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] px-3 py-1 rounded-full"
+                      type="button"
+                      onClick={() => {
+                        setSearchTerm(tag);
+                        closeReader();
+                      }}
+                      title={`Filter archive by #${tag}`}
+                      className="text-[11px] font-bold bg-white hover:bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
                     >
                       #{tag}
-                    </span>
-                  ))}
+                    </button>
+                  ))
+                ) : (
+                  <span className="text-[11px] font-medium text-muted italic">
+                    Private Sanctuary Manuscript
+                  </span>
+                )}
               </div>
-
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => handleCopyEntry(readingNote)}
+                  title="Copy plain text"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
+                >
+                  {copiedId === readingNote.id ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Copy</span>
+                    </>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#fcf9fa] border border-line text-[12px] font-bold text-muted hover:text-ink cursor-pointer"
+                  title="Print reflection"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Print</span>
+                  <span className="hidden sm:inline">Print</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportEntryMarkdown(readingNote)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#fcf9fa] border border-line text-[12px] font-bold text-muted hover:text-ink cursor-pointer"
+                  title="Export as Markdown (.md)"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Export .MD</span>
+                  <span className="hidden sm:inline">Export .MD</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(readingNote.id)}
+                  title="Delete entry"
+                  className="p-2 rounded-xl bg-white border border-line text-red-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => openEditor(readingNote)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d990a8] text-white text-[12px] font-bold hover:brightness-95 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d990a8] text-white text-[12px] font-bold hover:brightness-95 shadow-[0_6px_18px_-6px_rgba(217,144,168,0.75)] transition-all active:scale-[0.98] cursor-pointer"
                 >
                   <PenLine className="w-3.5 h-3.5" />
                   <span>Edit in Studio</span>
