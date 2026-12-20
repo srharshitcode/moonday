@@ -59,38 +59,185 @@ interface LocalIntimacyRecord {
   libido: string;
   orgasm: boolean | null;
 }
+interface SupabaseFlexibleRow {
+  id?: string | number;
+  user_id?: string;
+  date?: string | null;
+  entry_date?: string | null;
+  log_date?: string | null;
+  content?: string | null;
+  activities?: unknown;
+  activity?: unknown;
+  activity_type?: unknown;
+  duration_minutes?: number | string | null;
+  perceived_intensity?: string | null;
+  intensity?: string | null;
+  libido_level?: string | null;
+  libido_intensity?: string | null;
+  orgasm_reached?: boolean | null;
+  notes?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  [key: string]: unknown;
+}
+interface DailyLogRecord {
+  id?: string;
+  user_id?: string;
+  log_date?: string;
+  is_period_start?: boolean | null;
+  is_period_end?: boolean | null;
+  is_spotting?: boolean | null;
+  flow?: string | null;
+  period_color?: string | null;
+  period_color_hex?: string | null;
+  mood?: unknown;
+  symptoms?: unknown;
+  cravings?: string | null;
+  discharge?: string | null;
+  discharge_consistency?: string | null;
+  discharge_amount?: string | null;
+  discharge_odor?: string | null;
+  what_you_need_note?: string | null;
+  note?: string | null;
+  husband_note?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  [key: string]: unknown;
+}
 
 function stripHtmlToPlainText(html: string): string {
   if (!html) return "";
   return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
     .replace(/\u200B/g, "")
-    .replace(/\s+/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n+ */g, "\n")
     .trim();
 }
-
 function normalizeRichHtml(html: string): string | null {
   return stripHtmlToPlainText(html) ? html.trim() : null;
 }
-
-function parseStringArray(val: unknown): string[] {
-  if (Array.isArray(val)) {
-    return val
-      .map((item) => String(item).trim())
-      .filter((item) => Boolean(item));
-  }
-  if (typeof val === "string") {
-    const cleaned = val.replace(/^\{|\}$/g, "").trim();
-    if (!cleaned) return [];
-    return cleaned
-      .split(",")
-      .map((s) => s.replace(/^["']|["']$/g, "").trim())
-      .filter(Boolean);
-  }
-  return [];
+function cleanArrayToken(raw: string): string {
+  return raw
+    .replace(/\\"/g, '"')
+    .replace(/\\'/g, "'")
+    .replace(/^[\s[\]{}"'\\]+/, "")
+    .replace(/[\s[\]{}"'\\]+$/, "")
+    .trim();
 }
-
+function parseStringArray(val: unknown, depth = 0): string[] {
+  if (val === null || val === undefined || depth > 5) return [];
+  const collected: string[] = [];
+  const pushToken = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    ) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed) || typeof parsed === "string") {
+          parseStringArray(parsed, depth + 1).forEach((x) => collected.push(x));
+          return;
+        }
+      } catch {
+        // Fall through to token cleanup
+      }
+    }
+    const cleaned = cleanArrayToken(trimmed);
+    if (cleaned) {
+      collected.push(cleaned);
+    }
+  };
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      if (item === null || item === undefined) continue;
+      if (Array.isArray(item)) {
+        parseStringArray(item, depth + 1).forEach((x) => collected.push(x));
+      } else {
+        pushToken(String(item));
+      }
+    }
+  } else if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === "[]" || trimmed === "{}") return [];
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    ) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return parseStringArray(parsed, depth + 1);
+      } catch {
+        // Fall through to bracket-stripping CSV parse
+      }
+    }
+    const unwrapped = trimmed.replace(/^[\[{]+|[\]}]+$/g, "").trim();
+    if (!unwrapped) return [];
+    unwrapped.split(",").forEach((part) => pushToken(part));
+  }
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const item of collected) {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(item);
+    }
+  }
+  return deduped;
+}
+function canonicalizeSelectionList(
+  rawItems: string[],
+  catalog: readonly string[],
+  extraAllowed: readonly string[] = [],
+): string[] {
+  const lookup = new Map<string, string>();
+  for (const entry of [...extraAllowed, ...catalog]) {
+    lookup.set(entry.toLowerCase(), entry);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of rawItems) {
+    const cleaned = cleanArrayToken(raw);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    const canonical = lookup.get(key) || cleaned;
+    const canonicalKey = canonical.toLowerCase();
+    if (!seen.has(canonicalKey)) {
+      seen.add(canonicalKey);
+      result.push(canonical);
+    }
+  }
+  return result;
+}
+function parseCravingItems(html: string): string[] {
+  const plain = stripHtmlToPlainText(html);
+  if (!plain) return [];
+  const seen = new Set<string>();
+  const items: string[] = [];
+  plain
+    .split(/[,\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .forEach((entry) => {
+      const key = entry.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        items.push(entry);
+      }
+    });
+  return items;
+}
 function appendItemToRichHtml(currentHtml: string, item: string): string {
   if (!stripHtmlToPlainText(currentHtml)) {
     return item;
@@ -100,6 +247,12 @@ function appendItemToRichHtml(currentHtml: string, item: string): string {
     return trimmed.replace(/(<\/(?:p|div|span)>)$/i, `, ${item}$1`);
   }
   return `${trimmed}, ${item}`;
+}
+function removeItemFromCravingHtml(currentHtml: string, item: string): string {
+  const remaining = parseCravingItems(currentHtml).filter(
+    (entry) => entry.toLowerCase() !== item.toLowerCase(),
+  );
+  return remaining.join(", ");
 }
 
 function saveLocalPartnerNote(
@@ -213,16 +366,23 @@ function getLocalIntimacy(
   }
 }
 
-function parseIntimacyRow(row: any): LocalIntimacyRecord {
-  const rawActs = Array.isArray(row?.activities)
+function parseIntimacyRow(row: SupabaseFlexibleRow): LocalIntimacyRecord {
+  const hasActivitiesCol =
+    row?.activities !== undefined &&
+    row?.activities !== null &&
+    String(row.activities).trim() !== "";
+  const parsedFromActivities = hasActivitiesCol
     ? parseStringArray(row.activities)
-    : parseStringArray(row?.activity).filter(
-        (item) => item !== "Intimacy logged",
-      );
-
+    : [];
+  const parsedFromLegacy = parseStringArray(row?.activity).filter(
+    (item) => item.toLowerCase() !== "intimacy logged",
+  );
+  const rawActs = canonicalizeSelectionList(
+    parsedFromActivities.length > 0 ? parsedFromActivities : parsedFromLegacy,
+    INTIMACY_ACTS,
+  );
   let parsedOrgasm: boolean | null =
     typeof row?.orgasm_reached === "boolean" ? row.orgasm_reached : null;
-
   if (parsedOrgasm === null && typeof row?.notes === "string" && row.notes) {
     try {
       const meta = JSON.parse(row.notes);
@@ -230,33 +390,51 @@ function parseIntimacyRow(row: any): LocalIntimacyRecord {
         parsedOrgasm = meta.orgasm_reached;
       }
     } catch {
-
       // Notes is plain text, ignore
-
     }
   }
-
   return {
     activities: rawActs,
-    libido: row?.libido_level || row?.libido_intensity || "",
+    libido: (row?.libido_level || row?.libido_intensity || "").trim(),
     orgasm: parsedOrgasm,
   };
 }
-
-function parseActivityRows(rows: any[]): LocalActivityRecord {
-  const actSet = new Set<string>();
+function parseIntimacyRows(rows: SupabaseFlexibleRow[]): LocalIntimacyRecord {
+  const actList: string[] = [];
+  let libido = "";
+  let orgasm: boolean | null = null;
+  for (const row of rows) {
+    const parsed = parseIntimacyRow(row);
+    actList.push(...parsed.activities);
+    if (!libido && parsed.libido) libido = parsed.libido;
+    if (orgasm === null && parsed.orgasm !== null) orgasm = parsed.orgasm;
+  }
+  return {
+    activities: canonicalizeSelectionList(actList, INTIMACY_ACTS),
+    libido,
+    orgasm,
+  };
+}
+function parseActivityRows(rows: SupabaseFlexibleRow[]): LocalActivityRecord {
+  const actList: string[] = [];
   let duration = "";
   let intensity = "";
-
   for (const row of rows) {
-    const acts = Array.isArray(row?.activities)
+    const hasActivitiesCol =
+      row?.activities !== undefined &&
+      row?.activities !== null &&
+      String(row.activities).trim() !== "";
+    const parsedFromActivities = hasActivitiesCol
       ? parseStringArray(row.activities)
-      : parseStringArray(row?.activity_type).filter(
-          (item) => item !== "Activity logged",
-        );
-
-    acts.forEach((a) => actSet.add(a));
-
+      : [];
+    const parsedFromLegacy = parseStringArray(row?.activity_type).filter(
+      (item) => item.toLowerCase() !== "activity logged",
+    );
+    actList.push(
+      ...(parsedFromActivities.length > 0
+        ? parsedFromActivities
+        : parsedFromLegacy),
+    );
     if (
       duration === "" &&
       row?.duration_minutes !== null &&
@@ -265,12 +443,11 @@ function parseActivityRows(rows: any[]): LocalActivityRecord {
       duration = String(row.duration_minutes);
     }
     if (intensity === "" && (row?.perceived_intensity || row?.intensity)) {
-      intensity = row.perceived_intensity || row.intensity;
+      intensity = String(row.perceived_intensity || row.intensity).trim();
     }
   }
-
   return {
-    activities: Array.from(actSet),
+    activities: canonicalizeSelectionList(actList, ACTIVITIES),
     duration,
     intensity,
   };
@@ -610,6 +787,7 @@ const SYMPTOMS = {
     "Asthma flare-ups",
   ],
 };
+const ALL_SYMPTOMS_FLAT: readonly string[] = Object.values(SYMPTOMS).flat();
 
 const CRAVINGS = [
   "Sweet",
@@ -839,6 +1017,16 @@ const FONT_SIZES = [
   { label: "Huge", size: "36px" },
 ];
 
+interface AccordionProps {
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  iconColor?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}
 const Accordion = ({
   title,
   subtitle,
@@ -848,7 +1036,7 @@ const Accordion = ({
   isOpen,
   onToggle,
   children,
-}: any) => (
+}: AccordionProps) => (
   <div
     className={`rounded-2xl overflow-hidden transition-all duration-200 mb-4 border ${
       isOpen
@@ -1446,7 +1634,7 @@ export default function LogPage() {
         .eq("user_id", user.id);
 
       const existingRow = (userNotes || []).find(
-        (n: any) => (n.date || n.entry_date || n.log_date) === dateStr,
+        (n: SupabaseFlexibleRow) => (n.date || n.entry_date || n.log_date) === dateStr,
       );
 
       if (cleanHtml) {
@@ -1523,7 +1711,7 @@ export default function LogPage() {
       if (readErr) return;
 
       const matchingRows = (userActivities || []).filter(
-        (row: any) => (row.date || row.entry_date || row.log_date) === dateStr,
+        (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === dateStr,
       );
 
       if (!hasData) {
@@ -1542,8 +1730,7 @@ export default function LogPage() {
 
       const existingRow = matchingRows[0];
 
-      // Remove duplicate rows for the same date if any existed
-      
+   
       if (matchingRows.length > 1) {
         for (const extraRow of matchingRows.slice(1)) {
           if (extraRow?.id) {
@@ -1620,7 +1807,7 @@ export default function LogPage() {
       if (readErr) return;
 
       const matchingRows = (allIntimacy || []).filter(
-        (row: any) => (row.entry_date || row.date || row.log_date) === dateStr,
+        (row: SupabaseFlexibleRow) => (row.entry_date || row.date || row.log_date) === dateStr,
       );
 
       if (!hasData) {
@@ -1647,7 +1834,7 @@ export default function LogPage() {
 
       const timestamps = buildSyncTimestamps(existingRow);
 
-      // Schema A: modern column names (entry_date, activities, libido_level, orgasm_reached)
+     
 
       const modernPayload = {
         user_id: user.id,
@@ -1659,7 +1846,7 @@ export default function LogPage() {
         updated_at: timestamps.updated_at,
       };
 
-      // Schema B: initial schema column names (date, activity, libido_intensity, notes)
+  
 
       const legacyPayload = {
         user_id: user.id,
@@ -1701,32 +1888,41 @@ export default function LogPage() {
     [supabase],
   );
 
-  const applyRecordToState = useCallback((record: Record<string, any>) => {
+  const applyRecordToState = useCallback((record: Record<string, unknown>) => {
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
     setIsPeriodStart(Boolean(record.is_period_start));
     setIsPeriodEnd(Boolean(record.is_period_end));
     setIsSpotting(Boolean(record.is_spotting));
-    setSelectedFlow(record.flow || "");
+    setSelectedFlow(str(record.flow));
     setPeriodColor({
-      name: record.period_color || "",
-      hex: record.period_color_hex || "",
+      name: str(record.period_color),
+      hex: str(record.period_color_hex),
     });
-    setSelectedMoods(parseStringArray(record.mood));
-    setSelectedSymptoms(parseStringArray(record.symptoms));
-    setCravingText(record.cravings || "");
-    setDischargeType(record.discharge || "");
-    setDischargeConsistency(record.discharge_consistency || "");
-    setDischargeAmount(record.discharge_amount || "");
-    setDischargeOdor(record.discharge_odor || "");
-    setWhatYouNeed(record.what_you_need_note || "");
-    setGeneralNote(record.note || "");
+    setSelectedMoods(
+      canonicalizeSelectionList(parseStringArray(record.mood), MOODS, ["Fine"]),
+    );
+    setSelectedSymptoms(
+      canonicalizeSelectionList(
+        parseStringArray(record.symptoms),
+        ALL_SYMPTOMS_FLAT,
+        ["None"],
+      ),
+    );
+    setCravingText(str(record.cravings));
+    setDischargeType(str(record.discharge));
+    setDischargeConsistency(str(record.discharge_consistency));
+    setDischargeAmount(str(record.discharge_amount));
+    setDischargeOdor(str(record.discharge_odor));
+    setWhatYouNeed(str(record.what_you_need_note));
+    setGeneralNote(str(record.note));
     if (typeof record.husband_note === "string") {
       setHusbandNote(record.husband_note);
     }
-    if (record.created_at) {
+    if (typeof record.created_at === "string" && record.created_at) {
       setCurrentRecordCreatedAt(record.created_at);
       draftCreatedAtRef.current = record.created_at;
     }
-    if (record.updated_at) {
+    if (typeof record.updated_at === "string" && record.updated_at) {
       setCurrentRecordUpdatedAt(record.updated_at);
     }
   }, []);
@@ -1970,30 +2166,38 @@ export default function LogPage() {
     });
   };
 
-  const flushPendingSideSaves = useCallback(() => {
+  const flushPendingSideSaves = useCallback(async () => {
     if (!selectedDate) return;
+    const pending: Promise<void>[] = [];
     if (partnerNoteTimerRef.current) {
       clearTimeout(partnerNoteTimerRef.current);
       partnerNoteTimerRef.current = null;
-      syncPartnerNoteToDb(selectedDate, husbandNote);
+      pending.push(syncPartnerNoteToDb(selectedDate, husbandNote));
     }
     if (activityTimerRef.current) {
       clearTimeout(activityTimerRef.current);
       activityTimerRef.current = null;
-      syncActivityToDb(selectedDate, {
-        activities: activityActs,
-        duration: activityDuration,
-        intensity: activityIntensity,
-      });
+      pending.push(
+        syncActivityToDb(selectedDate, {
+          activities: activityActs,
+          duration: activityDuration,
+          intensity: activityIntensity,
+        }),
+      );
     }
     if (intimacyTimerRef.current) {
       clearTimeout(intimacyTimerRef.current);
       intimacyTimerRef.current = null;
-      syncIntimacyToDb(selectedDate, {
-        activities: intimacyActs,
-        libido,
-        orgasm,
-      });
+      pending.push(
+        syncIntimacyToDb(selectedDate, {
+          activities: intimacyActs,
+          libido,
+          orgasm,
+        }),
+      );
+    }
+    if (pending.length > 0) {
+      await Promise.all(pending);
     }
   }, [
     selectedDate,
@@ -2017,7 +2221,7 @@ export default function LogPage() {
       userEditedRef.current = false;
       draftCreatedAtRef.current = null;
 
-      // Always clear previous date's fields before hydrating the next date
+   
 
       resetForm();
 
@@ -2044,14 +2248,13 @@ export default function LogPage() {
 
         if (seq !== fetchSeqRef.current) return;
 
-        const intimacyRow = (allIntimacy || []).find(
-          (row: any) =>
+        const intimacyRows = (allIntimacy || []).filter(
+          (row: SupabaseFlexibleRow) =>
             (row.entry_date || row.date || row.log_date) === dateToFetch,
         );
         const localIntimacy = getLocalIntimacy(user.id, dateToFetch);
-
-        if (intimacyRow) {
-          const parsed = parseIntimacyRow(intimacyRow);
+        if (intimacyRows.length > 0) {
+          const parsed = parseIntimacyRows(intimacyRows);
           setIntimacyActs(parsed.activities);
           setLibido(parsed.libido);
           setOrgasm(parsed.orgasm);
@@ -2064,14 +2267,19 @@ export default function LogPage() {
             foundSideData = true;
           }
         } else if (localIntimacy) {
-          setIntimacyActs(localIntimacy.activities);
+          setIntimacyActs(
+            canonicalizeSelectionList(
+              parseStringArray(localIntimacy.activities),
+              INTIMACY_ACTS,
+            ),
+          );
           setLibido(localIntimacy.libido);
           setOrgasm(localIntimacy.orgasm);
           foundSideData = true;
         }
 
         const activityRows = (allActivities || []).filter(
-          (row: any) =>
+          (row: SupabaseFlexibleRow) =>
             (row.date || row.entry_date || row.log_date) === dateToFetch,
         );
         const localActivity = getLocalActivity(user.id, dateToFetch);
@@ -2090,14 +2298,19 @@ export default function LogPage() {
             foundSideData = true;
           }
         } else if (localActivity) {
-          setActivityActs(localActivity.activities);
+          setActivityActs(
+            canonicalizeSelectionList(
+              parseStringArray(localActivity.activities),
+              ACTIVITIES,
+            ),
+          );
           setActivityDuration(localActivity.duration);
           setActivityIntensity(localActivity.intensity);
           foundSideData = true;
         }
 
         const hNote = (allHNotes || []).find(
-          (row: any) =>
+          (row: SupabaseFlexibleRow) =>
             (row.date || row.entry_date || row.log_date) === dateToFetch,
         );
         const localPartnerText = getLocalPartnerNote(user.id, dateToFetch);
@@ -2184,23 +2397,23 @@ export default function LogPage() {
     init();
   }, [supabase, fetchExistingLog]);
 
-  const handleDateScroll = (days: number) => {
+  const handleDateScroll = async (days: number) => {
     if (!selectedDate) return;
-    flushPendingSideSaves();
+    await flushPendingSideSaves();
     const newDate = format(addDays(parseISO(selectedDate), days), "yyyy-MM-dd");
     setSelectedDate(newDate);
     fetchExistingLog(newDate);
   };
 
-  const handleDirectDateSelect = (dateStr: string) => {
+  const handleDirectDateSelect = async (dateStr: string) => {
     if (dateStr === selectedDate) return;
-    flushPendingSideSaves();
+    await flushPendingSideSaves();
     setSelectedDate(dateStr);
     fetchExistingLog(dateStr);
   };
 
-  const handleJumpToToday = () => {
-    flushPendingSideSaves();
+  const handleJumpToToday = async () => {
+    await flushPendingSideSaves();
     const todayStr = format(new Date(), "yyyy-MM-dd");
     setSelectedDate(todayStr);
     fetchExistingLog(todayStr);
@@ -2254,13 +2467,13 @@ export default function LogPage() {
       supabase.from("husband_notes").select("*").eq("user_id", user.id),
     ]);
 
-    let yLog: Record<string, any> | null = logRows?.[0] || null;
+    let yLog: DailyLogRecord | null = (logRows?.[0] as DailyLogRecord | undefined) || null;
 
     if (!yLog) {
       try {
         const yDraft = await getLocalDraft(`daily_logs_${yesterday}`);
         if (yDraft?.payload) {
-          yLog = yDraft.payload as Record<string, any>;
+          yLog = yDraft.payload as DailyLogRecord;
         }
       } catch {
 
@@ -2270,22 +2483,23 @@ export default function LogPage() {
     }
 
     const yActivityRows = (allActivities || []).filter(
-      (row: any) => (row.date || row.entry_date || row.log_date) === yesterday,
+      (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === yesterday,
     );
     const yActivity: LocalActivityRecord | null =
       yActivityRows.length > 0
         ? parseActivityRows(yActivityRows)
         : getLocalActivity(user.id, yesterday);
 
-    const yIntimacyRow = (allIntimacy || []).find(
-      (row: any) => (row.entry_date || row.date || row.log_date) === yesterday,
+    const yIntimacyRows = (allIntimacy || []).filter(
+      (row: SupabaseFlexibleRow) => (row.entry_date || row.date || row.log_date) === yesterday,
     );
-    const yIntimacy: LocalIntimacyRecord | null = yIntimacyRow
-      ? parseIntimacyRow(yIntimacyRow)
-      : getLocalIntimacy(user.id, yesterday);
+    const yIntimacy: LocalIntimacyRecord | null =
+      yIntimacyRows.length > 0
+        ? parseIntimacyRows(yIntimacyRows)
+        : getLocalIntimacy(user.id, yesterday);
 
     const yHNoteRow = (allHNotes || []).find(
-      (row: any) => (row.date || row.entry_date || row.log_date) === yesterday,
+      (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === yesterday,
     );
     const yPartnerNote =
       yHNoteRow?.content || getLocalPartnerNote(user.id, yesterday) || "";
@@ -2327,8 +2541,16 @@ export default function LogPage() {
         hex: yLog.period_color_hex || "",
       });
 
-      const copiedMoods = parseStringArray(yLog.mood);
-      const copiedSymptoms = parseStringArray(yLog.symptoms);
+      const copiedMoods = canonicalizeSelectionList(
+        parseStringArray(yLog.mood),
+        MOODS,
+        ["Fine"],
+      );
+      const copiedSymptoms = canonicalizeSelectionList(
+        parseStringArray(yLog.symptoms),
+        ALL_SYMPTOMS_FLAT,
+        ["None"],
+      );
       setSelectedMoods(copiedMoods);
       setSelectedSymptoms(copiedSymptoms);
 
@@ -2422,15 +2644,15 @@ export default function LogPage() {
     }
   };
 
-  const appendCraving = (item: string) => {
+  const toggleCraving = (item: string) => {
     markEdited();
-    const plain = stripHtmlToPlainText(cravingText);
-    const alreadyExists = plain
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .includes(item.toLowerCase());
-
-    if (!alreadyExists) {
+    const existing = parseCravingItems(cravingText);
+    const alreadyExists = existing.some(
+      (s) => s.toLowerCase() === item.toLowerCase(),
+    );
+    if (alreadyExists) {
+      setCravingText((prev) => removeItemFromCravingHtml(prev, item));
+    } else {
       setCravingText((prev) => appendItemToRichHtml(prev, item));
     }
   };
@@ -2577,24 +2799,73 @@ export default function LogPage() {
     .filter(Boolean)
     .join(" • ");
 
+  const safeMoodList = canonicalizeSelectionList(
+    parseStringArray(selectedMoods),
+    MOODS,
+    ["Fine"],
+  );
+  const safeSymptomList = canonicalizeSelectionList(
+    parseStringArray(selectedSymptoms),
+    ALL_SYMPTOMS_FLAT,
+    ["None"],
+  );
+  const safeActivityList = canonicalizeSelectionList(
+    parseStringArray(activityActs),
+    ACTIVITIES,
+  );
+  const safeIntimacyList = canonicalizeSelectionList(
+    parseStringArray(intimacyActs),
+    INTIMACY_ACTS,
+  );
+  const customMoods = safeMoodList.filter(
+    (m) => m !== "Fine" && !MOODS.includes(m),
+  );
+  const customActivities = safeActivityList.filter(
+    (a) => !ACTIVITIES.includes(a),
+  );
+  const customIntimacyActs = safeIntimacyList.filter(
+    (a) => !INTIMACY_ACTS.includes(a),
+  );
+  const moodSummaryBadge = safeMoodList.includes("Fine")
+    ? "Everything is fine"
+    : safeMoodList.length > 0
+      ? `${safeMoodList.length} selected`
+      : undefined;
+  const symptomSummaryBadge = safeSymptomList.includes("None")
+    ? "None"
+    : safeSymptomList.length > 0
+      ? `${safeSymptomList.length} logged`
+      : undefined;
   const activitySummaryBadge = [
-    activityActs.length > 0 ? `${activityActs.length} selected` : null,
+    safeActivityList.includes("Didn't exercise")
+      ? "Didn't exercise"
+      : safeActivityList.length > 0
+        ? `${safeActivityList.length} selected`
+        : null,
     activityDuration.trim() ? `${activityDuration.trim()}m` : null,
     activityIntensity || null,
   ]
     .filter(Boolean)
     .join(" • ");
-
   const intimacySummaryBadge = [
-    intimacyActs.length > 0 ? `${intimacyActs.length} selected` : null,
+    safeIntimacyList.includes("Didn't have sex")
+      ? "Didn't have sex"
+      : safeIntimacyList.length > 0
+        ? `${safeIntimacyList.length} selected`
+        : null,
     libido ? `Libido: ${libido}` : null,
     orgasm !== null ? (orgasm ? "Orgasm: Yes" : "Orgasm: No") : null,
   ]
     .filter(Boolean)
     .join(" • ");
-
-  const safeSymptomList = parseStringArray(selectedSymptoms);
   const cravingPlainText = stripHtmlToPlainText(cravingText);
+  const cravingItems = parseCravingItems(cravingText);
+  const cravingSummaryBadge =
+    cravingItems.length > 0
+      ? `${cravingItems.length} logged`
+      : cravingPlainText
+        ? "Logged"
+        : undefined;
   const hasAnyNotes = Boolean(
     stripHtmlToPlainText(whatYouNeed) ||
     (!isPrivateMode && stripHtmlToPlainText(husbandNote)) ||
@@ -2946,11 +3217,7 @@ export default function LogPage() {
           <Accordion
             title="Mood & Feelings"
             subtitle="Emotional reflections & affective state"
-            badge={
-              selectedMoods.length > 0
-                ? `${selectedMoods.length} selected`
-                : undefined
-            }
+            badge={moodSummaryBadge}
             icon={Smile}
             iconColor="text-[#d990a8]"
             isOpen={openSections.moods}
@@ -2982,17 +3249,28 @@ export default function LogPage() {
                   />
                 ))}
               </div>
+            {customMoods.length > 0 && (
+                <div className="pt-3 border-t border-line/60 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted mr-1">
+                    Other logged:
+                  </span>
+                  {customMoods.map((m) => (
+                    <Chip
+                      key={m}
+                      label={m}
+                      selected
+                      onClick={() => toggleArrayItem(m, safeMoodList, setSelectedMoods)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </Accordion>
 
           <Accordion
             title="Physical Symptoms"
             subtitle="9 clinical categories • Instant search & filter"
-            badge={
-              safeSymptomList.length > 0
-                ? `${safeSymptomList.length} logged`
-                : undefined
-            }
+            badge={symptomSummaryBadge}
             icon={Activity}
             iconColor="text-[#d990a8]"
             isOpen={openSections.symptoms}
@@ -3017,7 +3295,7 @@ export default function LogPage() {
                     type="text"
                     value={symptomSearch}
                     onChange={(e) => setSymptomSearch(e.target.value)}
-                    placeholder="Quick search 104 symptoms..."
+                    placeholder={`Quick search ${ALL_SYMPTOMS_FLAT.length} symptoms...`}
                     aria-label="Quick search symptoms"
                     className="w-full pl-8 pr-8 py-2 bg-slate-50 border border-line rounded-xl text-[12px] text-ink outline-none focus:bg-white focus:border-[#d990a8] transition-colors"
                   />
@@ -3033,6 +3311,41 @@ export default function LogPage() {
                 </div>
               </div>
 
+              {safeSymptomList.length > 0 && !safeSymptomList.includes("None") && (
+                <div className="p-3.5 rounded-xl bg-[#fff8fa] border border-[#f4c2c2] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#a55f78]">
+                      Selected Symptoms ({safeSymptomList.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markEdited();
+                        setSelectedSymptoms([]);
+                      }}
+                      className="text-[11px] font-bold text-muted hover:text-[#a55f78] transition-colors cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {safeSymptomList.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() =>
+                          toggleArrayItem(s, safeSymptomList, setSelectedSymptoms)
+                        }
+                        title={`Remove ${s}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-[#a55f78] text-white hover:brightness-95 transition-all cursor-pointer"
+                      >
+                        <span>{s}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3.5">
                 {Object.entries(SYMPTOMS).map(([category, items]) => {
                   const filteredItems = symptomSearch.trim()
@@ -3193,7 +3506,7 @@ export default function LogPage() {
           <Accordion
             title="Food Cravings"
             subtitle="Metabolic & taste preferences today"
-            badge={cravingPlainText ? "Logged" : undefined}
+            badge={cravingSummaryBadge}
             icon={Coffee}
             iconColor="text-[#a56c81]"
             isOpen={openSections.cravings}
@@ -3206,15 +3519,14 @@ export default function LogPage() {
               </p>
               <div className="flex flex-wrap gap-2 mb-4 p-3.5 rounded-xl bg-slate-50 border border-line">
                 {CRAVINGS.map((c) => {
-                  const isAdded = cravingPlainText
-                    .split(",")
-                    .map((s) => s.trim().toLowerCase())
-                    .includes(c.toLowerCase());
+                  const isAdded = cravingItems.some(
+                    (s) => s.toLowerCase() === c.toLowerCase(),
+                  );
                   return (
                     <button
                       type="button"
                       key={c}
-                      onClick={() => appendCraving(c)}
+                      onClick={() => toggleCraving(c)}
                       className={`px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1 transition-all border cursor-pointer ${
                         isAdded
                           ? "bg-[#fff0f3] border-[#d990a8] text-[#a55f78]"
@@ -3263,6 +3575,21 @@ export default function LogPage() {
                   />
                 ))}
               </div>
+              {customActivities.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted mr-1">
+                    Other logged:
+                  </span>
+                  {customActivities.map((a) => (
+                    <Chip
+                      key={a}
+                      label={a}
+                      selected
+                      onClick={() => handleActivityToggle(a)}
+                    />
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-line">
                 <div>
                   <label className="block text-[11px] font-bold text-muted mb-1.5">
@@ -3335,6 +3662,21 @@ export default function LogPage() {
                     />
                   ))}
                 </div>
+                {customIntimacyActs.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-3">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted mr-1">
+                      Other logged:
+                    </span>
+                    {customIntimacyActs.map((a) => (
+                      <Chip
+                        key={a}
+                        label={a}
+                        selected
+                        onClick={() => handleIntimacyActToggle(a)}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-line">
