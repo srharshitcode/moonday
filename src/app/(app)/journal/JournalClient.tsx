@@ -1253,6 +1253,17 @@ interface JournalEntry {
   created_at?: string | null;
   updated_at?: string | null;
 }
+interface ServerJournalStats {
+  total_entries: number;
+  total_words: number;
+  starred_count: number;
+  pinned_count: number;
+  streak: number;
+  words_by_date: Record<string, number>;
+  aura_counts: Record<string, number>;
+  available_months: string[];
+  top_tags: string[];
+}
 interface SpeechRecognitionResultEventLike {
   results: ArrayLike<{
     isFinal: boolean;
@@ -1337,6 +1348,9 @@ function ensureGoogleFontsLoaded(
   customFontName?: string,
 ) {
   if (typeof document === "undefined") return;
+  const cacheKey = `${fontFamilyId || ""}|${customFontName || ""}`;
+  if (loadedFontKeyCache.has(cacheKey)) return;
+  loadedFontKeyCache.add(cacheKey);
 
   const lazyGoogleFontQueries: Record<string, string> = {
     amatic_sc: "Amatic+SC:wght@400;700",
@@ -2661,12 +2675,33 @@ function syncChecklistBlockStyles(root: HTMLElement) {
   });
 }
 
+const JOURNAL_PAGE_SIZE = 10;
+const JOURNAL_LIST_COLUMNS =
+  "id, user_id, entry_date, title, content, tags, is_pinned, is_starred, pinned_at, created_at, updated_at";
+const loadedFontKeyCache = new Set<string>();
 const DEFAULT_JOURNAL_TAB_TITLE = "Personal Journal Studio | MoonDay";
 
+function buildJournalEntryHref(
+  entry: { id: string; title?: string | null; entry_date?: string | null },
+  view: "read" | "edit" = "read",
+  basePath = "/journal",
+): string {
+  const params = new URLSearchParams();
+  params.set("entry", String(entry.id));
+  params.set("mode", view === "edit" ? "edit" : "reader");
+  const slug = slugifyJournalTitle(entry.title);
+  if (slug) {
+    params.set("ref", slug);
+  } else if (entry.entry_date) {
+    params.set("ref", entry.entry_date);
+  }
+  return `${basePath}?${params.toString()}`;
+}
 function formatEntryTabTitle(
   rawTitle?: string | null,
   entryDate?: string | null,
   prefix = "",
+  sectionLabel = "Journal",
 ): string {
   const clean = (rawTitle || "").trim();
   const baseTitle = clean
@@ -2674,7 +2709,7 @@ function formatEntryTabTitle(
     : entryDate
       ? `Untitled Reflection (${format(safeParseDate(entryDate), "MMM d")})`
       : "Untitled Reflection";
-  return `${prefix}${baseTitle} — Journal | MoonDay`;
+  return `${prefix}${baseTitle} — ${sectionLabel} | MoonDay`;
 }
 
 function syncRuledSpanSnapping(root: HTMLElement, ruledRowPx: number) {
@@ -4312,6 +4347,25 @@ export default function JournalPage() {
   const [viewMode, setViewMode] = useState<ArchiveViewMode>("timeline");
   const [onlyStarred, setOnlyStarred] = useState(false);
   const [onlyPinned, setOnlyPinned] = useState(false);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [totalCount, setTotalCount] = useState<number | null>(null);
+  const [overallTotalCount, setOverallTotalCount] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
+  const [serverStats, setServerStats] = useState<ServerJournalStats | null>(null);
+  const loadedOffsetRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const hasInitializedPrefsRef = useRef(false);
+  useEffect(() => {
+    const trimmed = searchTerm.trim();
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(trimmed),
+      trimmed ? 280 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
   const [expandedNoteIds, setExpandedNoteIds] = useState<
     Record<string, boolean>
   >({});
@@ -4507,42 +4561,57 @@ export default function JournalPage() {
     ) => {
       if (typeof window === "undefined") return;
       const basePath = window.location.pathname || "/journal";
-      const params = new URLSearchParams();
+      let targetUrl = basePath;
       let nextTitle = DEFAULT_JOURNAL_TAB_TITLE;
-
       if (entry?.id && (view === "read" || view === "edit")) {
-        params.set("entry", entry.id);
-        const slug = slugifyJournalTitle(entry.title);
-        if (slug) params.set("ref", slug);
-        if (view === "edit") params.set("mode", "edit");
+        targetUrl = buildJournalEntryHref(entry, view, basePath);
         nextTitle = formatEntryTabTitle(
           entry.title,
           entry.entry_date,
           view === "edit" ? "Editing: " : "",
+          view === "read" ? "Sanctuary Reader" : "Journal",
         );
       } else if (view === "new") {
-        params.set("mode", "new");
+        targetUrl = `${basePath}?mode=new`;
         nextTitle = "New Reflection — Journal | MoonDay";
       }
-
-      const qs = params.toString();
-      const targetUrl = qs ? `${basePath}?${qs}` : basePath;
       const currentFull = `${window.location.pathname}${window.location.search}`;
-
-      const preservedNextState =
-        window.history.state && typeof window.history.state === "object"
-          ? {
-              ...window.history.state,
-              __moondayJournal: { id: entry?.id || null, view },
-            }
-          : { __moondayJournal: { id: entry?.id || null, view } };
-
-      if (replace || currentFull === targetUrl) {
-        window.history.replaceState(preservedNextState, "", targetUrl);
-      } else {
-        window.history.pushState(preservedNextState, "", targetUrl);
+      const journalMarker = { id: entry?.id || null, view };
+      let nextState: Record<string, unknown> = {
+        __moondayJournal: journalMarker,
+      };
+      if (window.history.state && typeof window.history.state === "object") {
+        nextState = {
+          ...(window.history.state as Record<string, unknown>),
+          __moondayJournal: journalMarker,
+        };
       }
-
+      const useReplace = replace || currentFull === targetUrl;
+      try {
+        if (useReplace) {
+          window.history.replaceState(nextState, "", targetUrl);
+        } else {
+          window.history.pushState(nextState, "", targetUrl);
+        }
+      } catch {
+        try {
+          if (useReplace) {
+            window.history.replaceState(
+              { __moondayJournal: journalMarker },
+              "",
+              targetUrl,
+            );
+          } else {
+            window.history.pushState(
+              { __moondayJournal: journalMarker },
+              "",
+              targetUrl,
+            );
+          }
+        } catch {
+          // Ignore restricted history environments
+        }
+      }
       document.title = nextTitle;
       window.requestAnimationFrame(() => {
         document.title = nextTitle;
@@ -4553,14 +4622,19 @@ export default function JournalPage() {
 
   const desiredTabTitle = useMemo(() => {
     if (readingNote) {
-      return formatEntryTabTitle(readingNote.title, readingNote.entry_date);
+      return formatEntryTabTitle(
+        readingNote.title,
+        readingNote.entry_date,
+        "",
+        "Sanctuary Reader",
+      );
     }
     if (isComposing) {
       if (editingId) {
-        return formatEntryTabTitle(title, entryDate, "Editing: ");
+        return formatEntryTabTitle(title, entryDate, "Editing: ", "Journal");
       }
       return title.trim()
-        ? formatEntryTabTitle(title, entryDate)
+        ? formatEntryTabTitle(title, entryDate, "", "Journal")
         : "New Reflection — Journal | MoonDay";
     }
     return DEFAULT_JOURNAL_TAB_TITLE;
@@ -4601,10 +4675,46 @@ export default function JournalPage() {
     });
     return map;
   }, [notes]);
+  const fetchJournalStats = useCallback(async () => {
+    try {
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      const { data, error } = await supabase.rpc(
+        "get_journal_sanctuary_stats",
+        { p_today: todayStr },
+      );
+      if (!error && data && typeof data === "object") {
+        const parsed = data as ServerJournalStats;
+        setServerStats(parsed);
+        if (typeof parsed.total_entries === "number") {
+          setOverallTotalCount(parsed.total_entries);
+        }
+        writeInstantCache("journal_stats", parsed);
+      }
+    } catch (err) {
+      console.error("Failed to fetch journal stats:", err);
+    }
+  }, [supabase]);
+  useEffect(() => {
+    if (!activeUserId || activeUserId === "local-user") return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const cached = readInstantCache<ServerJournalStats>("journal_stats");
+      if (cached) {
+        setServerStats(cached);
+        if (typeof cached.total_entries === "number") {
+          setOverallTotalCount(cached.total_entries);
+        }
+      }
+      void fetchJournalStats();
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeUserId, fetchJournalStats]);
 
   useEffect(() => {
     if (!activeUserId || activeUserId === "local-user") return;
-
     const channel = supabase
       .channel(`moonday-journal-sync-${activeUserId}`)
       .on(
@@ -4622,7 +4732,10 @@ export default function JournalPage() {
               const next = prev.map((n) =>
                 n.id === updated.id ? { ...n, ...updated } : n,
               );
-              writeInstantCache("journal_notes", next);
+              writeInstantCache(
+                "journal_notes",
+                next.slice(0, JOURNAL_PAGE_SIZE),
+              );
               return next;
             });
             setReadingNote((prev) =>
@@ -4630,32 +4743,55 @@ export default function JournalPage() {
             );
           } else if (payload.eventType === "INSERT" && payload.new) {
             const inserted = payload.new as JournalEntry;
+            let didInsert = false;
             setNotes((prev) => {
               if (prev.some((n) => n.id === inserted.id)) return prev;
+              didInsert = true;
               const next = [inserted, ...prev];
-              writeInstantCache("journal_notes", next);
+              writeInstantCache(
+                "journal_notes",
+                next.slice(0, JOURNAL_PAGE_SIZE),
+              );
               return next;
             });
+            if (didInsert) {
+              loadedOffsetRef.current += 1;
+              setTotalCount((c) => (c !== null ? c + 1 : c));
+              setOverallTotalCount((c) => (c !== null ? c + 1 : c));
+            }
           } else if (payload.eventType === "DELETE" && payload.old?.id) {
             const deletedId = String(payload.old.id);
+            let didRemove = false;
             setNotes((prev) => {
               const next = prev.filter((n) => String(n.id) !== deletedId);
-              writeInstantCache("journal_notes", next);
+              if (next.length !== prev.length) {
+                didRemove = true;
+                writeInstantCache(
+                  "journal_notes",
+                  next.slice(0, JOURNAL_PAGE_SIZE),
+                );
+              }
               return next;
             });
+            if (didRemove) {
+              loadedOffsetRef.current = Math.max(0, loadedOffsetRef.current - 1);
+              setTotalCount((c) => (c !== null ? Math.max(0, c - 1) : c));
+              setOverallTotalCount((c) =>
+                c !== null ? Math.max(0, c - 1) : c,
+              );
+            }
             setReadingNote((prev) =>
               String(prev?.id) === deletedId ? null : prev,
             );
           }
+          void fetchJournalStats();
         },
       )
       .subscribe();
-
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [activeUserId, supabase]);
-
+  }, [activeUserId, supabase, fetchJournalStats]);
   const toggleStarEntry = useCallback(
     async (note: JournalEntry) => {
       if (!note?.id) return;
@@ -4666,12 +4802,21 @@ export default function JournalPage() {
         const next = prev.map((n) =>
           n.id === note.id ? { ...n, is_starred: nextStarred } : n,
         );
-        writeInstantCache("journal_notes", next);
+        writeInstantCache("journal_notes", next.slice(0, JOURNAL_PAGE_SIZE));
         return next;
       });
       setReadingNote((prev) =>
         prev?.id === note.id ? { ...prev, is_starred: nextStarred } : prev,
       );
+      setServerStats((prev) => {
+        if (!prev) return prev;
+        const updated = {
+          ...prev,
+          starred_count: Math.max(0, prev.starred_count + (nextStarred ? 1 : -1)),
+        };
+        writeInstantCache("journal_stats", updated);
+        return updated;
+      });
 
       if (String(note.id).startsWith("offline-")) return;
 
@@ -4686,12 +4831,21 @@ export default function JournalPage() {
           const reverted = prev.map((n) =>
             n.id === note.id ? { ...n, is_starred: prevStarred } : n,
           );
-          writeInstantCache("journal_notes", reverted);
+          writeInstantCache("journal_notes", reverted.slice(0, JOURNAL_PAGE_SIZE));
           return reverted;
         });
         setReadingNote((prev) =>
           prev?.id === note.id ? { ...prev, is_starred: prevStarred } : prev,
         );
+        setServerStats((prev) => {
+          if (!prev) return prev;
+          const reverted = {
+            ...prev,
+            starred_count: Math.max(0, prev.starred_count + (prevStarred ? 1 : -1)),
+          };
+          writeInstantCache("journal_stats", reverted);
+          return reverted;
+        });
         console.error("Failed to sync starred journal:", error.message);
       }
     },
@@ -4713,7 +4867,7 @@ export default function JournalPage() {
             ? { ...n, is_pinned: nextPinned, pinned_at: nextPinnedAt }
             : n,
         );
-        writeInstantCache("journal_notes", next);
+        writeInstantCache("journal_notes", next.slice(0, JOURNAL_PAGE_SIZE));
         return next;
       });
       setReadingNote((prev) =>
@@ -4721,6 +4875,15 @@ export default function JournalPage() {
           ? { ...prev, is_pinned: nextPinned, pinned_at: nextPinnedAt }
           : prev,
       );
+      setServerStats((prev) => {
+        if (!prev) return prev;
+        const updated = {
+          ...prev,
+          pinned_count: Math.max(0, prev.pinned_count + (nextPinned ? 1 : -1)),
+        };
+        writeInstantCache("journal_stats", updated);
+        return updated;
+      });
 
       if (String(note.id).startsWith("offline-")) return;
 
@@ -4736,7 +4899,7 @@ export default function JournalPage() {
               ? { ...n, is_pinned: prevPinned, pinned_at: prevPinnedAt }
               : n,
           );
-          writeInstantCache("journal_notes", reverted);
+          writeInstantCache("journal_notes", reverted.slice(0, JOURNAL_PAGE_SIZE));
           return reverted;
         });
         setReadingNote((prev) =>
@@ -4744,6 +4907,15 @@ export default function JournalPage() {
             ? { ...prev, is_pinned: prevPinned, pinned_at: prevPinnedAt }
             : prev,
         );
+        setServerStats((prev) => {
+          if (!prev) return prev;
+          const reverted = {
+            ...prev,
+            pinned_count: Math.max(0, prev.pinned_count + (prevPinned ? 1 : -1)),
+          };
+          writeInstantCache("journal_stats", reverted);
+          return reverted;
+        });
         console.error("Failed to sync pinned journal:", error.message);
       }
     },
@@ -4890,73 +5062,167 @@ export default function JournalPage() {
     [applyStylePrefsToState, syncBrowserHistory],
   );
 
+  const isDefaultArchiveQuery =
+    !debouncedSearch &&
+    selectedMonth === "all" &&
+    selectedAuraFilter === "all" &&
+    !onlyStarred &&
+    !onlyPinned &&
+    sortBy === "newest";
+  const fetchJournalPage = useCallback(
+    async (userId: string, offset: number, limit = JOURNAL_PAGE_SIZE) => {
+      const buildQuery = (withPinOrder: boolean) => {
+        let q = supabase
+          .from("personal_notes")
+          .select(JOURNAL_LIST_COLUMNS, { count: "exact" })
+          .eq("user_id", userId);
+        if (onlyStarred) q = q.eq("is_starred", true);
+        if (onlyPinned) q = q.eq("is_pinned", true);
+        if (selectedMonth !== "all" && /^\d{4}-\d{2}$/.test(selectedMonth)) {
+          const [yr, mo] = selectedMonth.split("-").map(Number);
+          const nextYear = mo === 12 ? yr + 1 : yr;
+          const nextMonth = mo === 12 ? 1 : mo + 1;
+          const startStr = `${selectedMonth}-01`;
+          const nextStartStr = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
+          q = q.gte("entry_date", startStr).lt("entry_date", nextStartStr);
+        }
+        if (selectedAuraFilter !== "all") {
+          q = q.contains("tags", [selectedAuraFilter]);
+        }
+        if (debouncedSearch) {
+          const safe = debouncedSearch
+            .replace(/[,()'"\\%]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (safe) {
+            const filters = [
+              `title.ilike.%${safe}%`,
+              `content.ilike.%${safe}%`,
+            ];
+            if (/^[a-zA-Z0-9_-]+$/.test(safe)) {
+              filters.push(`tags.cs.{${safe}}`);
+            }
+            q = q.or(filters.join(","));
+          }
+        }
+        if (withPinOrder) {
+          q = q
+            .order("is_pinned", { ascending: false })
+            .order("pinned_at", { ascending: false, nullsFirst: false });
+        }
+        if (sortBy === "oldest") {
+          q = q
+            .order("entry_date", { ascending: true })
+            .order("created_at", { ascending: true });
+        } else if (sortBy === "alphabetical") {
+          q = q
+            .order("title", { ascending: true, nullsFirst: false })
+            .order("entry_date", { ascending: false });
+        } else {
+          q = q
+            .order("entry_date", { ascending: false })
+            .order("created_at", { ascending: false });
+        }
+        return q.range(offset, offset + limit - 1);
+      };
+      let res = await buildQuery(true);
+      if (res.error) {
+        res = await buildQuery(false);
+      }
+      return {
+        rows: (res.data as JournalEntry[] | null) || [],
+        count: typeof res.count === "number" ? res.count : null,
+        error: res.error,
+      };
+    },
+    [
+      supabase,
+      onlyStarred,
+      onlyPinned,
+      selectedMonth,
+      selectedAuraFilter,
+      debouncedSearch,
+      sortBy,
+    ],
+  );
   const fetchNotes = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    loadedOffsetRef.current = 0;
     const cachedNotes = readInstantCache<JournalEntry[]>("journal_notes");
-    if (cachedNotes && cachedNotes.length > 0) {
-      setNotes(cachedNotes);
+    if (
+      isDefaultArchiveQuery &&
+      !hasInitializedPrefsRef.current &&
+      cachedNotes &&
+      cachedNotes.length > 0
+    ) {
+      const initialSlice = cachedNotes.slice(0, JOURNAL_PAGE_SIZE);
+      setNotes(initialSlice);
       setLoading(false);
+      if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const urlEntryId = params.get("entry");
+        const urlMode = params.get("mode");
+        if (urlEntryId) {
+          const cachedMatch = cachedNotes.find(
+            (n) => String(n.id) === String(urlEntryId),
+          );
+          if (cachedMatch) {
+            if (urlMode === "edit") {
+              openEditor(cachedMatch, { skipHistory: true });
+            } else {
+              openReader(cachedMatch, { skipHistory: true });
+            }
+          }
+        }
+      }
+    } else if (!hasInitializedPrefsRef.current) {
+      setLoading(true);
     }
-
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-
-      if (!user) return;
+      if (!user || seq !== fetchSeqRef.current) return;
       setActiveUserId(user.id);
-
-      const cloudPrefs = user.user_metadata?.journal_prefs as
-        | Partial<JournalStylePrefs>
-        | undefined;
-
-      let localCachedPrefs: Partial<JournalStylePrefs> = {};
-      if (typeof window !== "undefined") {
-        try {
-          localCachedPrefs = JSON.parse(
-            localStorage.getItem(`moonday_journal_prefs_${user.id}`) || "{}",
-          );
-        } catch {}
+      if (!hasInitializedPrefsRef.current) {
+        hasInitializedPrefsRef.current = true;
+        const cloudPrefs = user.user_metadata?.journal_prefs as
+          | Partial<JournalStylePrefs>
+          | undefined;
+        let localCachedPrefs: Partial<JournalStylePrefs> = {};
+        if (typeof window !== "undefined") {
+          try {
+            localCachedPrefs = JSON.parse(
+              localStorage.getItem(`moonday_journal_prefs_${user.id}`) || "{}",
+            );
+          } catch {}
+        }
+        const resolvedDefaults: JournalStylePrefs = {
+          ...DEFAULT_STYLE_PREFS,
+          ...localCachedPrefs,
+          ...(cloudPrefs || {}),
+          fontSizePx:
+            typeof cloudPrefs?.fontSizePx === "number"
+              ? cloudPrefs.fontSizePx
+              : typeof localCachedPrefs?.fontSizePx === "number"
+                ? localCachedPrefs.fontSizePx
+                : DEFAULT_STYLE_PREFS.fontSizePx,
+        };
+        setUserDefaultPrefs(resolvedDefaults);
+        if (!isComposingRef.current) {
+          applyStylePrefsToState(resolvedDefaults);
+        }
       }
-
-      const resolvedDefaults: JournalStylePrefs = {
-        ...DEFAULT_STYLE_PREFS,
-        ...localCachedPrefs,
-        ...(cloudPrefs || {}),
-        fontSizePx:
-          typeof cloudPrefs?.fontSizePx === "number"
-            ? cloudPrefs.fontSizePx
-            : typeof localCachedPrefs?.fontSizePx === "number"
-              ? localCachedPrefs.fontSizePx
-              : DEFAULT_STYLE_PREFS.fontSizePx,
-      };
-      setUserDefaultPrefs(resolvedDefaults);
-      if (!isComposingRef.current) {
-        applyStylePrefsToState(resolvedDefaults);
-      }
-
-      let queryRes = await supabase
-        .from("personal_notes")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("is_pinned", { ascending: false })
-        .order("pinned_at", { ascending: false, nullsFirst: false })
-        .order("entry_date", { ascending: false })
-        .order("created_at", { ascending: false });
-
-      if (queryRes.error) {
-        queryRes = await supabase
-          .from("personal_notes")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("entry_date", { ascending: false })
-          .order("created_at", { ascending: false });
-      }
-
-      const data = queryRes.data as JournalEntry[] | null;
-
-      if (data) {
-        let hydratedRows = data;
-
+      const { rows, count, error } = await fetchJournalPage(
+        user.id,
+        0,
+        JOURNAL_PAGE_SIZE,
+      );
+      if (seq !== fetchSeqRef.current) return;
+      if (!error) {
+        let hydratedRows = rows;
         if (typeof window !== "undefined") {
           try {
             const rawLegacyStar = localStorage.getItem(
@@ -4965,7 +5231,6 @@ export default function JournalPage() {
             const rawLegacyPin = localStorage.getItem(
               "moonday_pinned_journals",
             );
-
             if (rawLegacyStar || rawLegacyPin) {
               const legacyStars: Record<string, boolean> = rawLegacyStar
                 ? JSON.parse(rawLegacyStar)
@@ -4974,14 +5239,12 @@ export default function JournalPage() {
                 ? JSON.parse(rawLegacyPin)
                 : {};
               const nowIso = new Date().toISOString();
-
-              const toStarIds = hydratedRows
-                .filter((n) => legacyStars[n.id] && !n.is_starred)
-                .map((n) => n.id);
-              const toPinIds = hydratedRows
-                .filter((n) => legacyPins[n.id] && !n.is_pinned)
-                .map((n) => n.id);
-
+              const toStarIds = Object.keys(legacyStars).filter(
+                (id) => legacyStars[id],
+              );
+              const toPinIds = Object.keys(legacyPins).filter(
+                (id) => legacyPins[id],
+              );
               await Promise.all([
                 toStarIds.length > 0
                   ? supabase
@@ -4998,7 +5261,6 @@ export default function JournalPage() {
                       .eq("user_id", user.id)
                   : Promise.resolve(),
               ]);
-
               if (toStarIds.length > 0 || toPinIds.length > 0) {
                 hydratedRows = hydratedRows.map((n) => ({
                   ...n,
@@ -5008,16 +5270,27 @@ export default function JournalPage() {
                     n.pinned_at || (toPinIds.includes(n.id) ? nowIso : null),
                 }));
               }
-
               localStorage.removeItem("moonday_starred_journals");
               localStorage.removeItem("moonday_pinned_journals");
             }
           } catch {}
         }
-
+        if (seq !== fetchSeqRef.current) return;
+        loadedOffsetRef.current = hydratedRows.length;
         setNotes(hydratedRows);
-        writeInstantCache("journal_notes", hydratedRows);
-
+        setTotalCount(count);
+        if (isDefaultArchiveQuery && count !== null) {
+          setOverallTotalCount(count);
+          writeInstantCache(
+            "journal_notes",
+            hydratedRows.slice(0, JOURNAL_PAGE_SIZE),
+          );
+        }
+        setHasMore(
+          count !== null
+            ? hydratedRows.length < count && hydratedRows.length > 0
+            : hydratedRows.length === JOURNAL_PAGE_SIZE,
+        );
         hydratedRows.forEach((n) => {
           const entryPrefs = extractStyleFromTags(n.tags, DEFAULT_STYLE_PREFS);
           ensureGoogleFontsLoaded(
@@ -5025,18 +5298,45 @@ export default function JournalPage() {
             entryPrefs.customFontName,
           );
         });
-
         if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
           hasHydratedUrlEntryRef.current = true;
           const params = new URLSearchParams(window.location.search);
           const urlEntryId = params.get("entry");
           const urlMode = params.get("mode");
-
           if (urlEntryId) {
-            const matched = hydratedRows.find(
+            let matched = hydratedRows.find(
               (n) => String(n.id) === String(urlEntryId),
             );
+            if (!matched) {
+              const isUuid =
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                  urlEntryId,
+                );
+              if (isUuid) {
+                const { data: singleRow } = await supabase
+                  .from("personal_notes")
+                  .select(JOURNAL_LIST_COLUMNS)
+                  .eq("id", urlEntryId)
+                  .eq("user_id", user.id)
+                  .maybeSingle();
+                if (singleRow) {
+                  matched = singleRow as JournalEntry;
+                }
+              } else if (cachedNotes?.length) {
+                matched = cachedNotes.find(
+                  (n) => String(n.id) === String(urlEntryId),
+                );
+              }
+            }
             if (matched) {
+              const matchedPrefs = extractStyleFromTags(
+                matched.tags,
+                DEFAULT_STYLE_PREFS,
+              );
+              ensureGoogleFontsLoaded(
+                matchedPrefs.fontFamilyId,
+                matchedPrefs.customFontName,
+              );
               if (urlMode === "edit") {
                 openEditor(matched, { skipHistory: true });
                 syncBrowserHistory(
@@ -5061,6 +5361,7 @@ export default function JournalPage() {
                 );
               }
             } else {
+              closeReader({ skipHistory: true });
               syncBrowserHistory(null, null, true);
             }
           } else if (urlMode === "new") {
@@ -5073,17 +5374,103 @@ export default function JournalPage() {
     } catch (err) {
       console.error("Failed to fetch journals:", err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     supabase,
+    isDefaultArchiveQuery,
+    fetchJournalPage,
     applyStylePrefsToState,
     openEditor,
     openReader,
+    closeReader,
     resetComposer,
     syncBrowserHistory,
   ]);
-
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMore || loading) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    const seq = fetchSeqRef.current;
+    try {
+      let uid = activeUserId;
+      if (!uid || uid === "local-user") {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!user) return;
+        uid = user.id;
+        setActiveUserId(user.id);
+      }
+      const startOffset = loadedOffsetRef.current;
+      const { rows, count, error } = await fetchJournalPage(
+        uid,
+        startOffset,
+        JOURNAL_PAGE_SIZE,
+      );
+      if (seq !== fetchSeqRef.current || error) return;
+      rows.forEach((n) => {
+        const entryPrefs = extractStyleFromTags(n.tags, DEFAULT_STYLE_PREFS);
+        ensureGoogleFontsLoaded(
+          entryPrefs.fontFamilyId,
+          entryPrefs.customFontName,
+        );
+      });
+      loadedOffsetRef.current = startOffset + rows.length;
+      setNotes((prev) => {
+        const seen = new Set(prev.map((n) => n.id));
+        const uniqueNew = rows.filter((r) => !seen.has(r.id));
+        return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+      });
+      if (count !== null) {
+        setTotalCount(count);
+        if (isDefaultArchiveQuery) {
+          setOverallTotalCount(count);
+        }
+        setHasMore(loadedOffsetRef.current < count && rows.length > 0);
+      } else {
+        setHasMore(rows.length === JOURNAL_PAGE_SIZE);
+      }
+    } catch (err) {
+      console.error("Failed to load more journals:", err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [
+    activeUserId,
+    fetchJournalPage,
+    hasMore,
+    isDefaultArchiveQuery,
+    loading,
+    supabase,
+  ]);
+  const handleMemoryLane = useCallback(async () => {
+    const total = overallTotalCount ?? totalCount ?? notes.length;
+    if (total <= 0) return;
+    if (total > notes.length && activeUserId !== "local-user") {
+      try {
+        const randIdx = Math.floor(Math.random() * total);
+        const { data } = await supabase
+          .from("personal_notes")
+          .select(JOURNAL_LIST_COLUMNS)
+          .eq("user_id", activeUserId)
+          .order("entry_date", { ascending: false })
+          .range(randIdx, randIdx);
+        const picked = (data?.[0] as JournalEntry | undefined) || null;
+        if (picked) {
+          const prefs = extractStyleFromTags(picked.tags, DEFAULT_STYLE_PREFS);
+          ensureGoogleFontsLoaded(prefs.fontFamilyId, prefs.customFontName);
+          openReader(picked);
+          return;
+        }
+      } catch {}
+    }
+    const fallback = notes[Math.floor(Math.random() * notes.length)];
+    if (fallback) openReader(fallback);
+  }, [activeUserId, notes, openReader, overallTotalCount, supabase, totalCount]);
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
@@ -5100,7 +5487,6 @@ export default function JournalPage() {
       const params = new URLSearchParams(window.location.search);
       const urlEntryId = params.get("entry");
       const urlMode = params.get("mode");
-
       if (urlEntryId) {
         const matched = notesRef.current.find(
           (n) => String(n.id) === String(urlEntryId),
@@ -5114,22 +5500,19 @@ export default function JournalPage() {
           return;
         }
       }
-
       if (urlMode === "new") {
-        setReadingNote(null);
+        closeReader({ skipHistory: true });
         resetComposer();
         setIsComposing(true);
         return;
       }
-
-      setReadingNote(null);
+      closeReader({ skipHistory: true });
       setIsComposing(false);
       setIsZenMode(false);
     };
-
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [openEditor, openReader, resetComposer]);
+  }, [openEditor, openReader, closeReader, resetComposer]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -5398,7 +5781,7 @@ export default function JournalPage() {
         setIsZenMode(false);
         resetComposer();
         syncBrowserHistory(null, null);
-        await fetchNotes();
+        await Promise.all([fetchNotes(), fetchJournalStats()]);
         router.refresh();
       } else if (!isOnline) {
         const offlineEntry = {
@@ -5417,7 +5800,7 @@ export default function JournalPage() {
           const next = editingId
             ? prev.map((n) => (n.id === editingId ? offlineEntry : n))
             : [offlineEntry, ...prev];
-          writeInstantCache("journal_notes", next);
+          writeInstantCache("journal_notes", next.slice(0, JOURNAL_PAGE_SIZE));
           return next;
         });
         selectSoundscape("off");
@@ -5433,23 +5816,30 @@ export default function JournalPage() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this journal entry?")) return;
-
     const { error } = await supabase
       .from("personal_notes")
       .delete()
       .eq("id", id);
-
     if (error) {
       alert("Error deleting note: " + error.message);
       return;
     }
-
     setNotes((prev) => {
       const next = prev.filter((n) => n.id !== id);
-      writeInstantCache("journal_notes", next);
+      if (isDefaultArchiveQuery) {
+        writeInstantCache("journal_notes", next.slice(0, JOURNAL_PAGE_SIZE));
+      }
       return next;
     });
-
+    loadedOffsetRef.current = Math.max(0, loadedOffsetRef.current - 1);
+    setTotalCount((c) => {
+      const nextCount = c !== null ? Math.max(0, c - 1) : c;
+      if (nextCount !== null) {
+        setHasMore(loadedOffsetRef.current < nextCount);
+      }
+      return nextCount;
+    });
+    setOverallTotalCount((c) => (c !== null ? Math.max(0, c - 1) : c));
     if (readingNote?.id === id) {
       closeReader();
     }
@@ -5459,10 +5849,9 @@ export default function JournalPage() {
       resetComposer();
       syncBrowserHistory(null, null);
     }
-    await fetchNotes();
+    void fetchJournalStats();
     router.refresh();
   };
-
   const handleCancel = async () => {
     selectSoundscape("off");
     await clearDraft();
@@ -5490,42 +5879,62 @@ export default function JournalPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleExportAllAnthology = (formatType: "md" | "json") => {
-    if (notes.length === 0) return;
-    if (formatType === "json") {
-      const blob = new Blob([JSON.stringify(notes, null, 2)], {
-        type: "application/json",
+  const handleExportAllAnthology = async (formatType: "md" | "json") => {
+    if (exportingAll || (notes.length === 0 && !overallTotalCount)) return;
+    setExportingAll(true);
+    try {
+      let allEntries: JournalEntry[] = notes;
+      if (
+        (hasMore ||
+          (overallTotalCount !== null && overallTotalCount > notes.length)) &&
+        activeUserId !== "local-user"
+      ) {
+        const { data } = await supabase
+          .from("personal_notes")
+          .select(JOURNAL_LIST_COLUMNS)
+          .eq("user_id", activeUserId)
+          .order("entry_date", { ascending: false })
+          .order("created_at", { ascending: false });
+        if (data && data.length > 0) {
+          allEntries = data as JournalEntry[];
+        }
+      }
+      if (allEntries.length === 0) return;
+      if (formatType === "json") {
+        const blob = new Blob([JSON.stringify(allEntries, null, 2)], {
+          type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `moonday_journal_anthology_${format(new Date(), "yyyy-MM-dd")}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const anthologyMd = allEntries
+        .map(
+          (n) =>
+            `# ${n.title || "Untitled"}\n*Date: ${n.entry_date}*\n\n${stripHtmlToText(n.content)}\n\n---\n`,
+        )
+        .join("\n");
+      const blob = new Blob([anthologyMd], {
+        type: "text/markdown;charset=utf-8;",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `moonday_journal_anthology_${format(new Date(), "yyyy-MM-dd")}.json`;
+      a.download = `moonday_complete_journal_${format(new Date(), "yyyy-MM-dd")}.md`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      return;
+    } finally {
+      setExportingAll(false);
     }
-
-    const anthologyMd = notes
-      .map(
-        (n) =>
-          `# ${n.title || "Untitled"}\n*Date: ${n.entry_date}*\n\n${stripHtmlToText(n.content)}\n\n---\n`,
-      )
-      .join("\n");
-    const blob = new Blob([anthologyMd], {
-      type: "text/markdown;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `moonday_complete_journal_${format(new Date(), "yyyy-MM-dd")}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
-
   const handleCopyEntry = async (note: JournalEntry) => {
     const plain = `${note.title}\n(${note.entry_date})\n\n${stripHtmlToText(note.content)}`;
     try {
@@ -5536,11 +5945,33 @@ export default function JournalPage() {
   };
 
   const journalStats = useMemo(() => {
+    const today = new Date();
+    if (serverStats) {
+      const wordsByDate = serverStats.words_by_date || {};
+      const heatmapDays = Array.from({ length: 84 }).map((_, idx) => {
+        const d = subDays(today, 83 - idx);
+        const dateStr = format(d, "yyyy-MM-dd");
+        const words = Number(wordsByDate[dateStr] || 0);
+        return {
+          dateStr,
+          label: format(d, "MMM d, yyyy"),
+          words,
+        };
+      });
+      return {
+        totalEntries: serverStats.total_entries,
+        totalWords: serverStats.total_words,
+        streak: serverStats.streak,
+        starredCount: serverStats.starred_count,
+        pinnedCount: serverStats.pinned_count,
+        heatmapDays,
+        auraCounts: serverStats.aura_counts || {},
+      };
+    }
     let totalWords = 0;
     const uniqueDates = new Set<string>();
     const wordsByDate: Record<string, number> = {};
     const auraCounts: Record<string, number> = {};
-
     notes.forEach((n) => {
       const w = getWordCount(n.content || "");
       totalWords += w;
@@ -5555,8 +5986,6 @@ export default function JournalPage() {
         }
       }
     });
-
-    const today = new Date();
     const sortedDates = Array.from(uniqueDates).sort().reverse();
     let streak = 0;
     if (sortedDates.length > 0) {
@@ -5576,7 +6005,6 @@ export default function JournalPage() {
         }
       }
     }
-
     const heatmapDays = Array.from({ length: 84 }).map((_, idx) => {
       const d = subDays(today, 83 - idx);
       const dateStr = format(d, "yyyy-MM-dd");
@@ -5587,12 +6015,15 @@ export default function JournalPage() {
         words,
       };
     });
-
     const starredCount = notes.filter((n) => Boolean(n.is_starred)).length;
     const pinnedCount = notes.filter((n) => Boolean(n.is_pinned)).length;
-
     return {
-      totalEntries: notes.length,
+      totalEntries:
+        overallTotalCount !== null
+          ? overallTotalCount
+          : totalCount !== null
+            ? totalCount
+            : notes.length,
       totalWords,
       streak,
       starredCount,
@@ -5600,19 +6031,26 @@ export default function JournalPage() {
       heatmapDays,
       auraCounts,
     };
-  }, [notes]);
-
+  }, [notes, overallTotalCount, totalCount, serverStats]);
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
+    if (selectedMonth !== "all") set.add(selectedMonth);
+    if (serverStats?.available_months) {
+      serverStats.available_months.forEach((m) => {
+        if (m && m.length >= 7) set.add(m.slice(0, 7));
+      });
+    }
     notes.forEach((n) => {
       if (n.entry_date && n.entry_date.length >= 7) {
         set.add(n.entry_date.slice(0, 7));
       }
     });
     return Array.from(set).sort().reverse();
-  }, [notes]);
-
+  }, [notes, selectedMonth, serverStats]);
   const allExistingTags = useMemo(() => {
+    if (serverStats?.top_tags && serverStats.top_tags.length > 0) {
+      return serverStats.top_tags;
+    }
     const set = new Set<string>();
     notes.forEach((n) => {
       if (Array.isArray(n.tags)) {
@@ -5624,8 +6062,7 @@ export default function JournalPage() {
       }
     });
     return Array.from(set).slice(0, 14);
-  }, [notes]);
-
+  }, [notes, serverStats]);
   const processedNotes = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
 
@@ -5709,6 +6146,65 @@ export default function JournalPage() {
     onlyStarred,
     onlyPinned,
   ]);
+  const noteMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        parsedDate: Date;
+        words: number;
+        readMins: number;
+        isLongNote: boolean;
+        moodObj: (typeof MOOD_AURAS)[number] | undefined;
+        weatherObj: (typeof WEATHER_STAMPS)[number] | undefined;
+        phaseObj: (typeof CYCLE_SEASONS)[number] | undefined;
+        displayTags: string[];
+        noteStyle: JournalStylePrefs;
+        noteFontCss: string;
+        noteFontSizePx: number;
+      }
+    >();
+    for (const note of processedNotes) {
+      const parsedDate = safeParseDate(note.entry_date);
+      const plain = stripHtmlToText(note.content || "");
+      const words = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
+      const readMins = getReadingTimeMinutes(words);
+      const isLongNote = plain.length > 260;
+      const noteTags = Array.isArray(note.tags) ? note.tags : [];
+      const moodTag = noteTags.find((t: string) => t.startsWith("mood:"));
+      const weatherTag = noteTags.find((t: string) => t.startsWith("weather:"));
+      const phaseTag = noteTags.find((t: string) => t.startsWith("phase:"));
+      const moodObj = MOOD_AURAS.find((m) => m.tag === moodTag);
+      const weatherObj = WEATHER_STAMPS.find((w) => w.tag === weatherTag);
+      const phaseObj = CYCLE_SEASONS.find((p) => p.tag === phaseTag);
+      const displayTags = noteTags.filter((t: string) => !isInternalTag(t));
+      const noteStyle = extractStyleFromTags(note.tags, DEFAULT_STYLE_PREFS);
+      const noteFontCss = resolveFontCss(
+        noteStyle.fontFamilyId,
+        noteStyle.customFontName,
+      );
+      const noteFontSizePx = resolveFontSizePx(noteStyle.fontFamilyId, 16);
+      map.set(note.id, {
+        parsedDate,
+        words,
+        readMins,
+        isLongNote,
+        moodObj,
+        weatherObj,
+        phaseObj,
+        displayTags,
+        noteStyle,
+        noteFontCss,
+        noteFontSizePx,
+      });
+    }
+    return map;
+  }, [processedNotes]);
+  const remainingCount =
+    totalCount !== null ? Math.max(0, totalCount - notes.length) : null;
+  const nextBatchSize =
+    remainingCount !== null
+      ? Math.min(JOURNAL_PAGE_SIZE, remainingCount)
+      : JOURNAL_PAGE_SIZE;
   const readingNoteIndex = useMemo(() => {
     if (!readingNote) return -1;
     return processedNotes.findIndex((n) => n.id === readingNote.id);
@@ -5950,11 +6446,7 @@ export default function JournalPage() {
             {notes.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  const randomNote =
-                    notes[Math.floor(Math.random() * notes.length)];
-                  if (randomNote) openReader(randomNote);
-                }}
+                onClick={() => void handleMemoryLane()}
                 title="Rediscover a random past reflection"
                 className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-line hover:border-[#d990a8] text-muted hover:text-ink rounded-xl text-[12px] font-bold transition-all shadow-2xs cursor-pointer"
               >
@@ -6171,7 +6663,8 @@ export default function JournalPage() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleExportAllAnthology("md")}
+                    disabled={exportingAll}
+                    onClick={() => void handleExportAllAnthology("md")}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-ink hover:border-[#d990a8] cursor-pointer"
                   >
                     <Download className="w-3 h-3 text-[#a55f78]" />
@@ -6179,7 +6672,8 @@ export default function JournalPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleExportAllAnthology("json")}
+                    disabled={exportingAll}
+                    onClick={() => void handleExportAllAnthology("json")}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-ink hover:border-[#d990a8] cursor-pointer"
                   >
                     <FileJson className="w-3 h-3 text-[#a55f78]" />
@@ -7035,6 +7529,7 @@ export default function JournalPage() {
               ))}
             </div>
           ) : processedNotes.length > 0 ? (
+            <>
             <div
               className={
                 viewMode === "bento"
@@ -7047,51 +7542,32 @@ export default function JournalPage() {
               }
             >
               {processedNotes.map((note) => {
-                const parsedDate = safeParseDate(note.entry_date);
+                const meta = noteMetaMap.get(note.id);
+                if (!meta) return null;
+                const {
+                  parsedDate,
+                  words,
+                  readMins,
+                  isLongNote,
+                  moodObj,
+                  weatherObj,
+                  phaseObj,
+                  displayTags,
+                  noteStyle,
+                  noteFontCss,
+                  noteFontSizePx,
+                } = meta;
                 const isExpanded = Boolean(expandedNoteIds[note.id]);
-                const words = getWordCount(note.content || "");
-                const readMins = getReadingTimeMinutes(words);
-                const isLongNote =
-                  stripHtmlToText(note.content || "").length > 260;
                 const isStarred = Boolean(starredIds[note.id]);
                 const isPinned = Boolean(pinnedIds[note.id]);
-
-                const moodTag = Array.isArray(note.tags)
-                  ? note.tags.find((t: string) => t.startsWith("mood:"))
-                  : null;
-                const weatherTag = Array.isArray(note.tags)
-                  ? note.tags.find((t: string) => t.startsWith("weather:"))
-                  : null;
-                const phaseTag = Array.isArray(note.tags)
-                  ? note.tags.find((t: string) => t.startsWith("phase:"))
-                  : null;
-
-                const moodObj = MOOD_AURAS.find((m) => m.tag === moodTag);
-                const weatherObj = WEATHER_STAMPS.find(
-                  (w) => w.tag === weatherTag,
-                );
-                const phaseObj = CYCLE_SEASONS.find((p) => p.tag === phaseTag);
-
-                const displayTags = Array.isArray(note.tags)
-                  ? note.tags.filter((t: string) => !isInternalTag(t))
-                  : [];
-                const noteStyle = extractStyleFromTags(
-                  note.tags,
-                  DEFAULT_STYLE_PREFS,
-                );
-                const noteFontCss = resolveFontCss(
-                  noteStyle.fontFamilyId,
-                  noteStyle.customFontName,
-                );
-                const noteFontSizePx = resolveFontSizePx(
-                  noteStyle.fontFamilyId,
-                  16,
-                );
-
                 if (viewMode === "compact") {
                   return (
                     <div
                       key={note.id}
+                      style={{
+                        contentVisibility: "auto",
+                        containIntrinsicSize: "auto 56px",
+                      }}
                       className="bg-white border border-line hover:border-[#d990a8] rounded-xl px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 transition-all"
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -7123,7 +7599,7 @@ export default function JournalPage() {
                           {format(parsedDate, "MMM dd, yyyy")}
                         </span>
                         <a
-                          href={`/journal?entry=${encodeURIComponent(note.id)}`}
+                          href={buildJournalEntryHref(note, "read")}
                           onClick={(e) => {
                             if (
                               e.metaKey ||
@@ -7156,13 +7632,24 @@ export default function JournalPage() {
                         <span className="text-[11px] font-semibold text-muted tabular-nums">
                           {words}w • {readMins}m
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => openReader(note)}
+                        <a
+                          href={buildJournalEntryHref(note, "read")}
+                          onClick={(e) => {
+                            if (
+                              e.metaKey ||
+                              e.ctrlKey ||
+                              e.shiftKey ||
+                              e.altKey
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            openReader(note);
+                          }}
                           className="px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
                         >
                           Read
-                        </button>
+                        </a>
                         <button
                           type="button"
                           onClick={() => openEditor(note)}
@@ -7178,6 +7665,10 @@ export default function JournalPage() {
                 return (
                   <div
                     key={note.id}
+                    style={{
+                      contentVisibility: "auto",
+                      containIntrinsicSize: "auto 240px",
+                    }}
                     className={`bg-white border rounded-2xl p-5 sm:p-6 shadow-soft hover:border-[#d990a8]/70 hover:shadow-[0_10px_32px_-14px_rgba(165,95,120,0.16)] transition-all flex flex-col justify-between group ${
                       isPinned ? "border-[#d990a8]" : "border-line"
                     }`}
@@ -7202,7 +7693,7 @@ export default function JournalPage() {
                                 </span>
                               )}
                               <a
-                                href={`/journal?entry=${encodeURIComponent(note.id)}`}
+                                href={buildJournalEntryHref(note, "read")}
                                 onClick={(e) => {
                                   if (
                                     e.metaKey ||
@@ -7295,14 +7786,25 @@ export default function JournalPage() {
                               }`}
                             />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openReader(note)}
+                          <a
+                            href={buildJournalEntryHref(note, "read")}
+                            onClick={(e) => {
+                              if (
+                                e.metaKey ||
+                                e.ctrlKey ||
+                                e.shiftKey ||
+                                e.altKey
+                              ) {
+                                return;
+                              }
+                              e.preventDefault();
+                              openReader(note);
+                            }}
                             title="Open in Sanctuary Reader"
-                            className="p-2 rounded-lg bg-[#fcf9fa] border border-line text-muted hover:text-ink transition-colors cursor-pointer"
+                            className="p-2 rounded-lg bg-[#fcf9fa] border border-line text-muted hover:text-ink transition-colors cursor-pointer inline-flex items-center justify-center"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                          </button>
+                          </a>
                           <button
                             type="button"
                             onClick={() => openEditor(note)}
@@ -7349,13 +7851,24 @@ export default function JournalPage() {
                             {isExpanded ? "Collapse preview" : "Expand inline"}
                           </button>
                           <span className="text-muted text-xs">•</span>
-                          <button
-                            type="button"
-                            onClick={() => openReader(note)}
+                          <a
+                            href={buildJournalEntryHref(note, "read")}
+                            onClick={(e) => {
+                              if (
+                                e.metaKey ||
+                                e.ctrlKey ||
+                                e.shiftKey ||
+                                e.altKey
+                              ) {
+                                return;
+                              }
+                              e.preventDefault();
+                              openReader(note);
+                            }}
                             className="text-[12px] font-bold text-muted hover:text-ink cursor-pointer"
                           >
                             Open Sanctuary Reader →
-                          </button>
+                          </a>
                         </div>
                       )}
                     </div>
@@ -7407,6 +7920,47 @@ export default function JournalPage() {
                 );
               })}
             </div>
+            {/* PAGINATION FOOTER — STRICTLY 10 MORE PER CLICK */}
+            <div className="mt-6 flex flex-col items-center justify-center gap-2.5">
+              <p className="text-[11.5px] font-semibold text-muted tabular-nums">
+                {totalCount !== null
+                  ? `Showing ${processedNotes.length} of ${totalCount} ${totalCount === 1 ? "journal" : "journals"}`
+                  : `Showing ${processedNotes.length} ${processedNotes.length === 1 ? "journal" : "journals"}`}
+              </p>
+              {hasMore ? (
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-white border border-[#d990a8]/80 hover:border-[#a55f78] hover:bg-[#fff8fa] text-[#a55f78] text-[13px] font-extrabold shadow-soft transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait cursor-pointer"
+                >
+                  {loadingMore ? (
+                    <>
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border-2 border-[#d990a8]/35 border-t-[#a55f78] animate-spin"
+                        aria-hidden="true"
+                      />
+                      <span>Loading {nextBatchSize} more journals...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>
+                        Load {nextBatchSize} More{" "}
+                        {nextBatchSize === 1 ? "Journal" : "Journals"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                notes.length >= JOURNAL_PAGE_SIZE && (
+                  <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted/70">
+                    All reflections loaded
+                  </span>
+                )
+              )}
+            </div>
+            </>
           ) : (
             <div className="text-center py-16 px-6 bg-white border border-line rounded-3xl shadow-soft">
               <div className="w-12 h-12 rounded-2xl bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] flex items-center justify-center mx-auto mb-3">
