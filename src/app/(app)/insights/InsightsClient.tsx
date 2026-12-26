@@ -45,18 +45,17 @@ export default async function InsightsPage() {
     if (log.is_period_end && currentStart) {
       const end = parseISO(log.log_date);
 
-      // Add 1 to make it inclusive (e.g. starting and ending on the same day = 1 day of bleeding)
-
+     
       const length = differenceInDays(end, currentStart) + 1;
 
-      // Basic sanity check to prevent wild database outliers (e.g. forgetting to log an end date for 45 days)
+     
 
       if (length > 0 && length <= 20) {
         periodLengths.push(length);
       }
       currentStart = null; 
 
-      // Reset the anchor
+   
 
     }
   });

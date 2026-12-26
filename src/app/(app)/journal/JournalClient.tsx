@@ -87,6 +87,8 @@ import {
 } from "@/components/NetworkResilience";
 import { buildSyncTimestamps } from "@/utils/offlineTimestamps";
 import { readInstantCache, writeInstantCache } from "@/utils/sanctuaryCache";
+import { appendUserFirstNameToTitle } from "@/utils/userTabTitle";
+import { useUserFirstName } from "@/components/TabTitleSync";
 
 
 // ============================================================================
@@ -4334,6 +4336,7 @@ const RichTextEditor = ({
 
 export default function JournalPage() {
   const router = useRouter();
+  const tabFirstName = useUserFirstName();
   const [notes, setNotes] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -4612,33 +4615,35 @@ export default function JournalPage() {
           // Ignore restricted history environments
         }
       }
-      document.title = nextTitle;
+      const fullTitle = appendUserFirstNameToTitle(nextTitle);
+      document.title = fullTitle;
       window.requestAnimationFrame(() => {
-        document.title = nextTitle;
+        document.title = fullTitle;
       });
     },
     [],
   );
 
   const desiredTabTitle = useMemo(() => {
+    let base = DEFAULT_JOURNAL_TAB_TITLE;
     if (readingNote) {
-      return formatEntryTabTitle(
+      base = formatEntryTabTitle(
         readingNote.title,
         readingNote.entry_date,
         "",
         "Sanctuary Reader",
       );
-    }
-    if (isComposing) {
+    } else if (isComposing) {
       if (editingId) {
-        return formatEntryTabTitle(title, entryDate, "Editing: ", "Journal");
+        base = formatEntryTabTitle(title, entryDate, "Editing: ", "Journal");
+      } else {
+        base = title.trim()
+          ? formatEntryTabTitle(title, entryDate, "", "Journal")
+          : "New Reflection — Journal | MoonDay";
       }
-      return title.trim()
-        ? formatEntryTabTitle(title, entryDate, "", "Journal")
-        : "New Reflection — Journal | MoonDay";
     }
-    return DEFAULT_JOURNAL_TAB_TITLE;
-  }, [readingNote, isComposing, editingId, title, entryDate]);
+    return appendUserFirstNameToTitle(base, tabFirstName);
+  }, [readingNote, isComposing, editingId, title, entryDate, tabFirstName]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;

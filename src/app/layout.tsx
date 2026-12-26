@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import TabTitleSync from "@/components/TabTitleSync";
 
 
 export const viewport: Viewport = {
@@ -46,6 +47,10 @@ export default function RootLayout({
                   } else {
                     document.documentElement.classList.remove('dark');
                   }
+                  var savedFirstName = localStorage.getItem('moonday_active_first_name');
+                  if (savedFirstName && document.title && document.title.indexOf('(' + savedFirstName + ')') === -1) {
+                    document.title = document.title + ' (' + savedFirstName + ')';
+                  }
                 } catch (e) {}
               })();
             `,
@@ -55,6 +60,7 @@ export default function RootLayout({
 
       </head>
       <body className="min-h-screen antialiased bg-background text-ink">
+        <TabTitleSync />
         {children}
       </body>
     </html>

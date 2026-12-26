@@ -12,6 +12,11 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { createClient } from "@/utils/supabase/client";
 import {
+  DEFAULT_APP_TAB_TITLE,
+  appendUserFirstNameToTitle,
+} from "@/utils/userTabTitle";
+import { useUserFirstName } from "@/components/TabTitleSync";
+import {
   Settings,
   Play,
   Pause,
@@ -811,9 +816,15 @@ const SOFT_SOUND_LIBRARY: Array<{
 let sharedAudioCtx: AudioContext | null = null;
 let activeChimeAudio: HTMLAudioElement | null = null;
 
+function getAudioContextConstructor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  const w = window as Window &
+    typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+  return w.AudioContext || w.webkitAudioContext;
+}
 function getSharedAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
-  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  const AudioCtx = getAudioContextConstructor();
   if (!AudioCtx) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
     sharedAudioCtx = new AudioCtx();
@@ -1020,11 +1031,7 @@ const LiveClockBadge = memo(function LiveClockBadge({
   const dayRef = useRef<string>(format(new Date(), "yyyy-MM-dd"));
 
   useEffect(() => {
-    const init = new Date();
-    dayRef.current = format(init, "yyyy-MM-dd");
-    setNowDate(init);
-
-    const id = setInterval(() => {
+    const updateClock = () => {
       const current = new Date();
       setNowDate(current);
       const dayStr = format(current, "yyyy-MM-dd");
@@ -1032,9 +1039,13 @@ const LiveClockBadge = memo(function LiveClockBadge({
         dayRef.current = dayStr;
         onMidnightRollover(dayStr);
       }
-    }, 1000);
-
-    return () => clearInterval(id);
+    };
+    const initId = window.setTimeout(updateClock, 0);
+    const id = window.setInterval(updateClock, 1000);
+    return () => {
+      window.clearTimeout(initId);
+      window.clearInterval(id);
+    };
   }, [onMidnightRollover]);
 
   const timeText = useMemo(() => {
@@ -1162,6 +1173,7 @@ const IllustratedBackdrop = memo(function IllustratedBackdrop({
 
 export default function PomodoroClient() {
   const supabase = useMemo(() => createClient(), []);
+  const tabFirstName = useUserFirstName();
   const [userId, setUserId] = useState<string | null>(null);
   const [taskSyncState, setTaskSyncState] = useState<TaskSyncState>("loading");
 
@@ -1179,10 +1191,13 @@ export default function PomodoroClient() {
   const [themeId, setThemeId] = useState("rosewater_sanctuary");
   const [hostedWallpaperId, setHostedWallpaperId] =
     useState<HostedWallpaperId>("sanctuary_live");
-  const [resolvedWallpaperUrl, setResolvedWallpaperUrl] = useState<
-    string | null
-  >(null);
-  const [hostedBgReady, setHostedBgReady] = useState(false);
+  const [resolvedWallpaperAsset, setResolvedWallpaperAsset] = useState<{
+    id: HostedWallpaperId;
+    url: string;
+  } | null>(null);
+  const [loadedWallpaperUrl, setLoadedWallpaperUrl] = useState<string | null>(
+    null,
+  );
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
   const [customBgType, setCustomBgType] = useState<"image" | "video">("image");
   const [stillAdaptivePalette, setStillAdaptivePalette] =
@@ -1255,6 +1270,9 @@ export default function PomodoroClient() {
   const audioReqIdRef = useRef(0);
   const synthAmbientCtxRef = useRef<AudioContext | null>(null);
   const synthAmbientGainRef = useRef<GainNode | null>(null);
+  const ambientVolumeRef = useRef(ambientVolume);
+  const secondsLeftRef = useRef(secondsLeft);
+  const handlePhaseCompleteRef = useRef<() => void>(() => {});
 
   const customBgUrlRef = useRef<string | null>(null);
   const customAmbientUrlRef = useRef<string | null>(null);
@@ -1293,6 +1311,15 @@ export default function PomodoroClient() {
   const activeHostedWallpaper = useMemo(
     () => HOSTED_WALLPAPERS.find((w) => w.id === hostedWallpaperId) || null,
     [hostedWallpaperId],
+  );
+  const resolvedWallpaperUrl =
+    !customBgUrl &&
+    activeHostedWallpaper &&
+    resolvedWallpaperAsset?.id === activeHostedWallpaper.id
+      ? resolvedWallpaperAsset.url
+      : null;
+  const hostedBgReady = Boolean(
+    resolvedWallpaperUrl && loadedWallpaperUrl === resolvedWallpaperUrl,
   );
 
   const isLiveWallpaperActive = Boolean(
@@ -1335,21 +1362,18 @@ export default function PomodoroClient() {
 
   useEffect(() => {
     if (customBgUrl || !activeHostedWallpaper) {
-      setResolvedWallpaperUrl(null);
-      setHostedBgReady(false);
       return;
     }
-
     let cancelled = false;
-    setHostedBgReady(false);
     lastWallpaperRetryRef.current = 0;
-
     resolveDirectMediaAsset(activeHostedWallpaper.mediaKey).then((asset) => {
       if (!cancelled) {
-        setResolvedWallpaperUrl(asset.url);
+        setResolvedWallpaperAsset({
+          id: activeHostedWallpaper.id,
+          url: asset.url,
+        });
       }
     });
-
     return () => {
       cancelled = true;
     };
@@ -1357,11 +1381,9 @@ export default function PomodoroClient() {
 
   // Clear extracted still palette when switching away from still wallpaper
 
-  useEffect(() => {
-    if (!isStillWallpaperActive) {
-      setStillAdaptivePalette(null);
-    }
-  }, [isStillWallpaperActive]);
+  const activeStillAdaptivePalette = isStillWallpaperActive
+    ? stillAdaptivePalette
+    : null;
 
   // Attempt CORS color extraction for hosted still wallpaper (local uploads extract onLoad)
 
@@ -1418,11 +1440,11 @@ export default function PomodoroClient() {
 
   // Stop ambient preview automatically when settings close or timer begins
 
-  useEffect(() => {
-    if (!settingsOpen || isRunning) {
-      setPreviewAmbient(false);
-    }
-  }, [settingsOpen, isRunning]);
+  const isPreviewingAmbient = previewAmbient && settingsOpen && !isRunning;
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setPreviewAmbient(false);
+  }, []);
 
   // Cleanup uploaded blob URLs, chime playback, and audio decoder on unmount
 
@@ -1496,7 +1518,7 @@ export default function PomodoroClient() {
       document.body.classList.remove("moonday-pomodoro-zen");
       const existing = document.getElementById("moonday-pomodoro-zen-style");
       if (existing) existing.remove();
-      document.title = "MoonDay Sanctuary";
+      document.title = appendUserFirstNameToTitle(DEFAULT_APP_TAB_TITLE);
     };
   }, []);
 
@@ -1521,13 +1543,15 @@ export default function PomodoroClient() {
   // Initial localStorage hydration + Supabase server tasks sync (safe one-time migration)
 
   useEffect(() => {
-    const todayStr = format(new Date(), "yyyy-MM-dd");
-    statsDateRef.current = todayStr;
-
-    let cachedLocalTodos: TodoItem[] = [];
-    let cachedActiveTodoId: string | null = null;
-
-    try {
+    let cancelled = false;
+    async function hydrateAndLoadServerTasks() {
+      await Promise.resolve();
+      if (cancelled) return;
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      statsDateRef.current = todayStr;
+      let cachedLocalTodos: TodoItem[] = [];
+      let cachedActiveTodoId: string | null = null;
+      try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
       if (saved && typeof saved === "object") {
         if (typeof saved.focusMins === "number") {
@@ -1628,11 +1652,7 @@ export default function PomodoroClient() {
         }
       }
     } catch {}
-
-    hasHydratedRef.current = true;
-
-    let cancelled = false;
-    async function loadServerTasks() {
+      hasHydratedRef.current = true;
       try {
         const {
           data: { user },
@@ -1746,7 +1766,7 @@ export default function PomodoroClient() {
       }
     }
 
-    loadServerTasks();
+    void hydrateAndLoadServerTasks();
     return () => {
       cancelled = true;
     };
@@ -1839,20 +1859,23 @@ export default function PomodoroClient() {
 
   // Idle detection for Fade on Idle and Hide on Idle modes
 
+  const isEffectivelyIdle =
+    isUserIdle &&
+    idleDisplayMode !== "off" &&
+    !settingsOpen &&
+    !hideTimerCompletely;
   useEffect(() => {
     if (idleDisplayMode === "off" || settingsOpen || hideTimerCompletely) {
-      setIsUserIdle(false);
       return;
     }
-
     let timeout: ReturnType<typeof setTimeout>;
+    const initReset = window.setTimeout(() => setIsUserIdle(false), 0);
     const resetIdle = () => {
       setIsUserIdle(false);
       clearTimeout(timeout);
       timeout = setTimeout(() => setIsUserIdle(true), 4500);
     };
-
-    resetIdle();
+    timeout = setTimeout(() => setIsUserIdle(true), 4500);
     const events: Array<keyof WindowEventMap> = [
       "mousemove",
       "mousedown",
@@ -1864,6 +1887,7 @@ export default function PomodoroClient() {
       window.addEventListener(evt, resetIdle, { passive: true }),
     );
     return () => {
+      window.clearTimeout(initReset);
       clearTimeout(timeout);
       events.forEach((evt) => window.removeEventListener(evt, resetIdle));
     };
@@ -1871,25 +1895,24 @@ export default function PomodoroClient() {
 
   // 1. Glitch-free, low-latency ambient audio controller (proactive URL expiry refresh)
   
+  const shouldPlayAmbient =
+    ambientSound !== "none" &&
+    (isPreviewingAmbient ||
+      (isRunning && !(pauseAmbientOnBreak && mode !== "focus")));
+  const effectiveAmbientStreamStatus = shouldPlayAmbient
+    ? ambientStreamStatus
+    : "idle";
   useEffect(() => {
     const reqId = ++audioReqIdRef.current;
-
     if (synthAmbientCtxRef.current) {
       synthAmbientCtxRef.current.close().catch(() => {});
       synthAmbientCtxRef.current = null;
       synthAmbientGainRef.current = null;
     }
-
-    const shouldPlay =
-      ambientSound !== "none" &&
-      (previewAmbient ||
-        (isRunning && !(pauseAmbientOnBreak && mode !== "focus")));
-
-    if (!shouldPlay) {
+    if (!shouldPlayAmbient) {
       if (customAmbientAudioRef.current) {
         customAmbientAudioRef.current.pause();
       }
-      setAmbientStreamStatus("idle");
       return;
     }
 
@@ -1899,12 +1922,16 @@ export default function PomodoroClient() {
 
     if (curatedTrack || ambientSound === "custom_audio") {
       if (ambientSound === "custom_audio" && !customAmbientUrl) {
-        setAmbientStreamStatus("error");
-        showToast(
-          "Audio Track Not Ready",
-          "Select or upload an audio file to play this track.",
-          4500,
-        );
+        void Promise.resolve().then(() => {
+          if (audioReqIdRef.current === reqId) {
+            setAmbientStreamStatus("error");
+            showToast(
+              "Audio Track Not Ready",
+              "Select or upload an audio file to play this track.",
+              4500,
+            );
+          }
+        });
         return;
       }
 
@@ -1961,7 +1988,7 @@ export default function PomodoroClient() {
 
         if (audioReqIdRef.current !== reqId) return;
 
-        audio.volume = Math.max(0.02, Math.min(1, ambientVolume / 100));
+        audio.volume = Math.max(0.02, Math.min(1, ambientVolumeRef.current / 100));
 
         const onWaiting = () => {
           if (audioReqIdRef.current === reqId) {
@@ -2038,18 +2065,19 @@ export default function PomodoroClient() {
     if (customAmbientAudioRef.current) {
       customAmbientAudioRef.current.pause();
     }
-    setAmbientStreamStatus("playing");
+    void Promise.resolve().then(() => {
+      if (audioReqIdRef.current === reqId) setAmbientStreamStatus("playing");
+    });
 
     try {
-      const AudioCtx =
-        window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx = getAudioContextConstructor();
       if (!AudioCtx) return;
       const ctx: AudioContext = new AudioCtx();
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
       synthAmbientCtxRef.current = ctx;
 
       const masterGain = ctx.createGain();
-      const vol = Math.max(0.01, Math.min(1, ambientVolume / 100)) * 0.16;
+      const vol = Math.max(0.01, Math.min(1, ambientVolumeRef.current / 100)) * 0.16;
       masterGain.gain.setValueAtTime(vol, ctx.currentTime);
       masterGain.connect(ctx.destination);
       synthAmbientGainRef.current = masterGain;
@@ -2121,23 +2149,18 @@ export default function PomodoroClient() {
         synthAmbientCtxRef.current = null;
         synthAmbientGainRef.current = null;
       }
-      setAmbientStreamStatus("idle");
     };
-    
-    
   }, [
     ambientSound,
     customAmbientUrl,
-    isRunning,
-    mode,
-    pauseAmbientOnBreak,
-    previewAmbient,
+    shouldPlayAmbient,
     showToast,
   ]);
 
   // 2. Smooth live ambient volume adjustment
 
   useEffect(() => {
+    ambientVolumeRef.current = ambientVolume;
     if (customAmbientAudioRef.current) {
       customAmbientAudioRef.current.volume = Math.max(
         0.02,
@@ -2248,49 +2271,13 @@ export default function PomodoroClient() {
     ],
   );
 
-  // Wall-clock drift-free countdown loop
-
+  // Keep secondsLeftRef synced for countdown initialization
   useEffect(() => {
-    if (!isRunning) {
-      endTimeRef.current = null;
-      return;
-    }
-
-    if (!endTimeRef.current) {
-      endTimeRef.current = Date.now() + secondsLeft * 1000;
-      lastTickSecondRef.current = secondsLeft;
-    }
-
-    const timer = setInterval(() => {
-      if (!endTimeRef.current) return;
-      const remaining = Math.max(
-        0,
-        Math.ceil((endTimeRef.current - Date.now()) / 1000),
-      );
-
-      if (remaining !== lastTickSecondRef.current) {
-        lastTickSecondRef.current = remaining;
-        if (tickSoundEnabledRef.current && remaining > 0) {
-          playSoftMechanicalTick();
-        }
-        setSecondsLeft(remaining);
-      }
-    }, 250);
-
-    return () => clearInterval(timer);
- 
-
-  }, [isRunning, sessionEpoch]);
-
-  // Phase completion handler 
-
-  useEffect(() => {
-    if (!isRunning || secondsLeft > 0 || completedLockRef.current) return;
-    completedLockRef.current = true;
-    endTimeRef.current = null;
-
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
+  // Phase completion handler invoked from countdown timer callback
+  const handlePhaseComplete = useCallback(() => {
     dispatchPhaseCompletionAlert(mode);
-
     if (mode === "focus") {
       const earnedMins = Math.max(
         1,
@@ -2299,7 +2286,6 @@ export default function PomodoroClient() {
       const nextCount = completedSessionsToday + 1;
       setCompletedSessionsToday(nextCount);
       setTotalFocusMinutesToday((m) => m + earnedMins);
-
       if (activeTaskObj?.id) {
         const targetId = activeTaskObj.id;
         const nextCompletedPoms = activeTaskObj.completedPomodoros + 1;
@@ -2310,7 +2296,6 @@ export default function PomodoroClient() {
               : t,
           ),
         );
-
         if (userId && isValidUuid(targetId)) {
           setTaskSyncState("saving");
           supabase
@@ -2323,7 +2308,6 @@ export default function PomodoroClient() {
             });
         }
       }
-
       const isLong = nextCount % Math.max(1, longBreakInterval) === 0;
       const nextBreakMode: TimerMode = isLong ? "longBreak" : "shortBreak";
       switchMode(nextBreakMode, autoStartBreaks);
@@ -2331,8 +2315,6 @@ export default function PomodoroClient() {
       switchMode("focus", autoStartFocus);
     }
   }, [
-    isRunning,
-    secondsLeft,
     mode,
     focusMins,
     extraSecondsAdded,
@@ -2346,13 +2328,50 @@ export default function PomodoroClient() {
     userId,
     supabase,
   ]);
-
+  useEffect(() => {
+    handlePhaseCompleteRef.current = handlePhaseComplete;
+  }, [handlePhaseComplete]);
+  // Wall-clock drift-free countdown loop
+  useEffect(() => {
+    if (!isRunning) {
+      endTimeRef.current = null;
+      return;
+    }
+    if (!endTimeRef.current) {
+      const startSecs = secondsLeftRef.current;
+      endTimeRef.current = Date.now() + startSecs * 1000;
+      lastTickSecondRef.current = startSecs;
+    }
+    const timer = setInterval(() => {
+      if (!endTimeRef.current) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((endTimeRef.current - Date.now()) / 1000),
+      );
+      if (remaining !== lastTickSecondRef.current) {
+        lastTickSecondRef.current = remaining;
+        if (tickSoundEnabledRef.current && remaining > 0) {
+          playSoftMechanicalTick();
+        }
+        setSecondsLeft(remaining);
+      }
+      if (remaining === 0 && !completedLockRef.current) {
+        completedLockRef.current = true;
+        endTimeRef.current = null;
+        handlePhaseCompleteRef.current();
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [isRunning, sessionEpoch]);
   // Tab title live countdown
 
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (!tabTitleCountdown) {
-      document.title = "Focus Sanctuary • MoonDay";
+      document.title = appendUserFirstNameToTitle(
+        "Focus Sanctuary • MoonDay",
+        tabFirstName,
+      );
       return;
     }
     const m = Math.floor(secondsLeft / 60);
@@ -2364,8 +2383,11 @@ export default function PomodoroClient() {
         : mode === "shortBreak"
           ? "Short Break"
           : "Long Break";
-    document.title = `${timeFormatted} • ${modeLabel} | MoonDay`;
-  }, [secondsLeft, mode, tabTitleCountdown]);
+    document.title = appendUserFirstNameToTitle(
+      `${timeFormatted} • ${modeLabel} | MoonDay`,
+      tabFirstName,
+    );
+  }, [secondsLeft, mode, tabTitleCountdown, tabFirstName]);
 
   const showStrictLockToast = useCallback(() => {
     showToast(
@@ -2513,7 +2535,7 @@ export default function PomodoroClient() {
       if (e.key === "Escape") {
         if (modalOpen) {
           e.preventDefault();
-          setSettingsOpen(false);
+          closeSettings();
           return;
         }
         if (wallpaperOnly) {
@@ -2556,7 +2578,7 @@ export default function PomodoroClient() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [closeSettings]);
 
   // ============================================================================
   // SERVER-SYNCED FOCUS TASKS CRUD 
@@ -2867,29 +2889,29 @@ export default function PomodoroClient() {
 
     // 2. Still Wallpaper 
 
-    if (isStillWallpaperActive && stillAdaptivePalette) {
-      const [tr, tg, tb] = stillAdaptivePalette.tintRgb;
-      const alphaTop = stillAdaptivePalette.isDark ? 0.38 : 0.62;
-      const alphaMid = stillAdaptivePalette.isDark ? 0.22 : 0.46;
-      const filterStr = stillAdaptivePalette.isDark
+    if (isStillWallpaperActive && activeStillAdaptivePalette) {
+      const [tr, tg, tb] = activeStillAdaptivePalette.tintRgb;
+      const alphaTop = activeStillAdaptivePalette.isDark ? 0.38 : 0.62;
+      const alphaMid = activeStillAdaptivePalette.isDark ? 0.22 : 0.46;
+      const filterStr = activeStillAdaptivePalette.isDark
         ? "blur(20px) saturate(190%)"
         : "blur(20px) saturate(135%) brightness(0.95)";
-      const pillFilterStr = stillAdaptivePalette.isDark
+      const pillFilterStr = activeStillAdaptivePalette.isDark
         ? "blur(18px) saturate(185%)"
         : "blur(18px) saturate(130%) brightness(0.95)";
       return {
         isGlass: true,
-        isDark: stillAdaptivePalette.isDark,
-        accentHex: stillAdaptivePalette.accentHex,
-        textColor: stillAdaptivePalette.textColor,
-        mutedColor: stillAdaptivePalette.mutedColor,
-        modalBg: stillAdaptivePalette.modalBg,
+        isDark: activeStillAdaptivePalette.isDark,
+        accentHex: activeStillAdaptivePalette.accentHex,
+        textColor: activeStillAdaptivePalette.textColor,
+        mutedColor: activeStillAdaptivePalette.mutedColor,
+        modalBg: activeStillAdaptivePalette.modalBg,
         cardStyle: {
           background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 52%, rgba(${tr}, ${tg}, ${tb}, ${alphaTop - 0.06}) 100%)`,
           backdropFilter: filterStr,
           WebkitBackdropFilter: filterStr,
-          border: `1px solid ${stillAdaptivePalette.borderColor}`,
-          boxShadow: stillAdaptivePalette.isDark
+          border: `1px solid ${activeStillAdaptivePalette.borderColor}`,
+          boxShadow: activeStillAdaptivePalette.isDark
             ? "0 24px 60px -14px rgba(0, 0, 0, 0.42), inset 0 1.5px 1px rgba(255, 255, 255, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.22)"
             : "0 18px 46px -14px rgba(25, 20, 22, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.38), inset 0 -1px 1px rgba(25, 20, 22, 0.08)",
           isolation: "isolate",
@@ -2898,22 +2920,22 @@ export default function PomodoroClient() {
           background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop + 0.04}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 100%)`,
           backdropFilter: pillFilterStr,
           WebkitBackdropFilter: pillFilterStr,
-          border: `1px solid ${stillAdaptivePalette.borderColor}`,
-          boxShadow: stillAdaptivePalette.isDark
+          border: `1px solid ${activeStillAdaptivePalette.borderColor}`,
+          boxShadow: activeStillAdaptivePalette.isDark
             ? "0 10px 28px rgba(0, 0, 0, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.34)"
             : "0 10px 26px rgba(25, 20, 22, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.36)",
-          color: stillAdaptivePalette.textColor,
+          color: activeStillAdaptivePalette.textColor,
           isolation: "isolate",
         } as React.CSSProperties,
-        inputBoxBg: stillAdaptivePalette.isDark
+        inputBoxBg: activeStillAdaptivePalette.isDark
           ? "rgba(255, 255, 255, 0.08)"
           : "rgba(33, 27, 30, 0.065)",
-        inputBoxBorder: stillAdaptivePalette.borderColor,
-        subtleBg: stillAdaptivePalette.isDark
+        inputBoxBorder: activeStillAdaptivePalette.borderColor,
+        subtleBg: activeStillAdaptivePalette.isDark
           ? "rgba(255, 255, 255, 0.08)"
           : "rgba(33, 27, 30, 0.055)",
-        subtleBorder: stillAdaptivePalette.borderColor,
-        rootBackground: stillAdaptivePalette.baseHex,
+        subtleBorder: activeStillAdaptivePalette.borderColor,
+        rootBackground: activeStillAdaptivePalette.baseHex,
       };
     }
 
@@ -2976,7 +2998,7 @@ export default function PomodoroClient() {
   }, [
     isLiveWallpaperActive,
     isStillWallpaperActive,
-    stillAdaptivePalette,
+    activeStillAdaptivePalette,
     shouldPlayLiveVideo,
     activeTheme,
   ]);
@@ -3021,9 +3043,9 @@ export default function PomodoroClient() {
 
   const uiVisibilityClass = hideTimerCompletely
     ? "opacity-0 pointer-events-none"
-    : isUserIdle && idleDisplayMode === "hide"
+    : isEffectivelyIdle && idleDisplayMode === "hide"
       ? "opacity-0 pointer-events-none"
-      : isUserIdle && idleDisplayMode === "fade"
+      : isEffectivelyIdle && idleDisplayMode === "fade"
         ? "opacity-20 hover:opacity-100"
         : "opacity-100";
 
@@ -3105,6 +3127,7 @@ export default function PomodoroClient() {
                 className="w-full h-full object-cover"
               />
             ) : (
+              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={customBgUrl}
                 alt="Custom sanctuary background"
@@ -3134,7 +3157,7 @@ export default function PomodoroClient() {
                     playsInline
                     preload="auto"
                     onLoadedData={(e) => {
-                      setHostedBgReady(true);
+                      setLoadedWallpaperUrl(resolvedWallpaperUrl);
                       const vid = e.currentTarget;
                       if (shouldPlayLiveVideo && !document.hidden) {
                         vid.play().catch(() => {});
@@ -3151,10 +3174,10 @@ export default function PomodoroClient() {
                           activeHostedWallpaper.mediaKey,
                           true,
                         ).then((fresh) => {
-                          setResolvedWallpaperUrl(fresh.url);
+                          setResolvedWallpaperAsset({ id: activeHostedWallpaper.id, url: fresh.url });
                         });
                       } else {
-                        setHostedBgReady(false);
+                        setLoadedWallpaperUrl(null);
                       }
                     }}
                     className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
@@ -3162,11 +3185,12 @@ export default function PomodoroClient() {
                     }`}
                   />
                 ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     key={activeHostedWallpaper.id}
                     src={resolvedWallpaperUrl}
                     alt={activeHostedWallpaper.label}
-                    onLoad={() => setHostedBgReady(true)}
+                    onLoad={() => setLoadedWallpaperUrl(resolvedWallpaperUrl)}
                     onError={() => {
                       const now = Date.now();
                       if (now - lastWallpaperRetryRef.current > 15_000) {
@@ -3175,10 +3199,10 @@ export default function PomodoroClient() {
                           activeHostedWallpaper.mediaKey,
                           true,
                         ).then((fresh) => {
-                          setResolvedWallpaperUrl(fresh.url);
+                          setResolvedWallpaperAsset({ id: activeHostedWallpaper.id, url: fresh.url });
                         });
                       } else {
-                        setHostedBgReady(false);
+                        setLoadedWallpaperUrl(null);
                       }
                     }}
                     className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
@@ -3831,7 +3855,7 @@ export default function PomodoroClient() {
         className={`fixed bottom-5 right-5 z-40 flex items-center gap-2 transition-opacity duration-500 ${
           hideTimerCompletely
             ? "opacity-50 hover:opacity-100"
-            : isUserIdle && idleDisplayMode !== "off"
+            : isEffectivelyIdle
               ? "opacity-25 hover:opacity-100"
               : "opacity-100"
         }`}
@@ -3932,7 +3956,7 @@ export default function PomodoroClient() {
       {settingsOpen && (
         <div
           onClick={(e) => {
-            if (e.target === e.currentTarget) setSettingsOpen(false);
+            if (e.target === e.currentTarget) closeSettings();
           }}
           className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
         >
@@ -4155,7 +4179,6 @@ export default function PomodoroClient() {
                             if (mode === "focus" && !isRunning) {
                               setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
-                              lastTickSecondRef.current = v * 60;
                             }
                           },
                         },
@@ -4172,7 +4195,6 @@ export default function PomodoroClient() {
                             if (mode === "shortBreak" && !isRunning) {
                               setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
-                              lastTickSecondRef.current = v * 60;
                             }
                           },
                         },
@@ -4189,7 +4211,6 @@ export default function PomodoroClient() {
                             if (mode === "longBreak" && !isRunning) {
                               setExtraSecondsAdded(0);
                               setSecondsLeft(v * 60);
-                              lastTickSecondRef.current = v * 60;
                             }
                           },
                         },
@@ -4313,11 +4334,9 @@ export default function PomodoroClient() {
                                 if (mode === "focus") {
                                   setExtraSecondsAdded(0);
                                   setSecondsLeft(20 * 60);
-                                  lastTickSecondRef.current = 20 * 60;
                                 } else if (mode === "shortBreak") {
                                   setExtraSecondsAdded(0);
                                   setSecondsLeft(7 * 60);
-                                  lastTickSecondRef.current = 7 * 60;
                                 }
                               }
                             }
@@ -4759,7 +4778,7 @@ export default function PomodoroClient() {
                           <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
                             Top Ambient Studio Tracks (4)
                           </span>
-                          {ambientStreamStatus === "buffering" && (
+                          {effectiveAmbientStreamStatus === "buffering" && (
                             <span
                               style={{ color: activeSurface.accentHex }}
                               className="text-[10.5px] font-bold animate-pulse"
@@ -4782,7 +4801,7 @@ export default function PomodoroClient() {
                             }
                             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-current/15 text-[11px] font-bold cursor-pointer transition-all"
                           >
-                            {previewAmbient ? (
+                            {isPreviewingAmbient ? (
                               <>
                                 <VolumeX className="w-3 h-3" />
                                 <span>Stop Preview</span>
