@@ -50,6 +50,7 @@ import {
   Monitor,
   Cloud,
   CloudOff,
+  Search,
 } from "lucide-react";
 
 type TimerMode = "focus" | "shortBreak" | "longBreak";
@@ -147,6 +148,20 @@ interface ResolvedMediaAsset {
 }
 
 const STORAGE_KEY = "moonday_pomodoro_sanctuary_v1";
+const TODO_BATCH_SIZE = 40;
+const QUICK_CUSTOM_MINUTES = [5, 10, 15, 25, 30, 45, 60, 90, 120] as const;
+function formatTimerDigits(secs: number): string {
+  const safe = Math.max(0, Math.floor(secs));
+  if (safe >= 6000) {
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = safe % 60;
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -1068,18 +1083,8 @@ const LiveClockBadge = memo(function LiveClockBadge({
   return (
     <div
       style={surfaceStyle}
-      className="relative overflow-hidden px-5 py-3 rounded-[26px] text-right transition-colors duration-300"
+      className={`relative overflow-hidden px-5 py-3 rounded-[26px] text-right ${isGlass ? "pomo-liquid-pill" : ""}`}
     >
-      {isGlass && (
-        <div
-          className="pointer-events-none absolute inset-x-3 top-0 h-px"
-          style={{
-            background: isDark
-              ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.6), transparent)"
-              : "linear-gradient(90deg, transparent, rgba(255,255,255,0.42), transparent)",
-          }}
-        />
-      )}
       <div className="relative z-10 flex items-center justify-end gap-2">
         <span
           className="w-1.5 h-1.5 rounded-full animate-pulse"
@@ -1171,6 +1176,416 @@ const IllustratedBackdrop = memo(function IllustratedBackdrop({
   );
 });
 
+interface TaskSurfaceTheme {
+  isGlass: boolean;
+  isDark: boolean;
+  accentHex: string;
+  textColor: string;
+  mutedColor: string;
+  cardStyle: React.CSSProperties;
+  inputBoxBg: string;
+  inputBoxBorder: string;
+  subtleBg: string;
+  subtleBorder: string;
+}
+const TodoRow = memo(function TodoRow({
+  todo,
+  isPinned,
+  showEstPomodoros,
+  accentHex,
+  subtleBg,
+  subtleBorder,
+  onToggle,
+  onPin,
+  onDelete,
+}: {
+  todo: TodoItem;
+  isPinned: boolean;
+  showEstPomodoros: boolean;
+  accentHex: string;
+  subtleBg: string;
+  subtleBorder: string;
+  onToggle: (id: string) => void;
+  onPin: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 48px",
+        ...(isPinned && !todo.completed
+          ? {
+              backgroundColor: subtleBg,
+              borderColor: subtleBorder,
+            }
+          : undefined),
+      }}
+      className={`px-3.5 py-2.5 rounded-2xl border transition-colors duration-150 flex items-start justify-between gap-2.5 group ${
+        isPinned && !todo.completed
+          ? ""
+          : "border-transparent hover:bg-current/[0.06]"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onToggle(todo.id)}
+        className="flex items-start gap-3 text-left flex-1 min-w-0 cursor-pointer"
+      >
+        <span
+          style={
+            todo.completed
+              ? {
+                  backgroundColor: accentHex,
+                  borderColor: accentHex,
+                  color: "#ffffff",
+                }
+              : undefined
+          }
+          className="w-4 h-4 mt-[3px] rounded-full border border-current/45 flex items-center justify-center shrink-0 transition-colors duration-150"
+        >
+          {todo.completed && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+        </span>
+        <span
+          className={`text-[13.5px] font-medium leading-[1.45] whitespace-pre-wrap break-words [overflow-wrap:anywhere] transition-opacity duration-150 ${
+            todo.completed ? "line-through opacity-45" : ""
+          }`}
+        >
+          {todo.text}
+        </span>
+      </button>
+      <div className="flex items-center gap-1.5 shrink-0 mt-[1px]">
+        {showEstPomodoros && (
+          <button
+            type="button"
+            onClick={() => onPin(todo.id)}
+            title="Pin as active focus task"
+            style={
+              isPinned && !todo.completed
+                ? {
+                    color: accentHex,
+                    backgroundColor: subtleBg,
+                  }
+                : { backgroundColor: subtleBg }
+            }
+            className="px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums opacity-85 hover:opacity-100 cursor-pointer flex items-center gap-1"
+          >
+            <Target className="w-2.5 h-2.5" />
+            <span>
+              {todo.completedPomodoros}/{todo.estPomodoros}
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onDelete(todo.id)}
+          aria-label="Delete task"
+          className="opacity-65 sm:opacity-0 sm:group-hover:opacity-80 hover:!opacity-100 cursor-pointer p-1 transition-opacity"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+});
+const FocusTasksCard = memo(function FocusTasksCard({
+  todos,
+  activeTaskId,
+  taskSyncState,
+  showEstPomodoros,
+  surface,
+  onAddTodo,
+  onToggleTodo,
+  onPinTodo,
+  onDeleteTodo,
+  onClearCompleted,
+  onImportClick,
+}: {
+  todos: TodoItem[];
+  activeTaskId: string | null;
+  taskSyncState: TaskSyncState;
+  showEstPomodoros: boolean;
+  surface: TaskSurfaceTheme;
+  onAddTodo: (text: string) => void;
+  onToggleTodo: (id: string) => void;
+  onPinTodo: (id: string) => void;
+  onDeleteTodo: (id: string) => void;
+  onClearCompleted: () => void;
+  onImportClick: () => void;
+}) {
+  const [newTodoText, setNewTodoText] = useState("");
+  const [showSearch, setShowSearch] = useState(false);
+  const [taskSearch, setTaskSearch] = useState("");
+  const [visibleCount, setVisibleCount] = useState(TODO_BATCH_SIZE);
+  const scrollListRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const completedCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < todos.length; i++) {
+      if (todos[i].completed) count++;
+    }
+    return count;
+  }, [todos]);
+  const filteredTodos = useMemo(() => {
+    const q = taskSearch.trim().toLowerCase();
+    if (!q) return todos;
+    return todos.filter((t) => t.text.toLowerCase().includes(q));
+  }, [todos, taskSearch]);
+  const clampedVisibleCount = Math.min(filteredTodos.length, visibleCount);
+  const visibleTodos = useMemo(
+    () => filteredTodos.slice(0, clampedVisibleCount),
+    [filteredTodos, clampedVisibleCount],
+  );
+  const hasMoreTodos = clampedVisibleCount < filteredTodos.length;
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    const root = scrollListRef.current;
+    if (!sentinel || !root || !hasMoreTodos) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => prev + TODO_BATCH_SIZE);
+        }
+      },
+      { root, rootMargin: "120px 0px", threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreTodos]);
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTodoText.trim();
+    if (!clean) return;
+    onAddTodo(clean);
+    setNewTodoText("");
+  };
+  return (
+    <div
+      style={surface.cardStyle}
+      className={`w-full shrink-0 rounded-[32px] p-5 sm:p-6 space-y-3.5 relative overflow-hidden ${surface.isGlass ? "pomo-liquid-card" : ""}`}
+    >
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] whitespace-nowrap">
+            Focus Tasks
+          </span>
+          <span
+            style={{ color: surface.mutedColor }}
+            className="text-[11px] font-semibold tabular-nums whitespace-nowrap"
+          >
+            {completedCount} of {todos.length}
+          </span>
+          <span
+            title={
+              taskSyncState === "synced"
+                ? "Tasks synced to server"
+                : taskSyncState === "saving"
+                  ? "Syncing tasks to server..."
+                  : taskSyncState === "loading"
+                    ? "Loading saved tasks..."
+                    : "Saved locally (sign in or run SQL for server sync)"
+            }
+            style={{ color: surface.mutedColor }}
+            className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-80 whitespace-nowrap"
+          >
+            {taskSyncState === "local" ? (
+              <CloudOff className="w-3 h-3 shrink-0" />
+            ) : (
+              <Cloud className="w-3 h-3 shrink-0" />
+            )}
+            <span className="hidden sm:inline">
+              {taskSyncState === "synced"
+                ? "Synced"
+                : taskSyncState === "saving"
+                  ? "Saving..."
+                  : taskSyncState === "loading"
+                    ? "Syncing..."
+                    : "Local"}
+            </span>
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {todos.length > 12 && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowSearch((prev) => {
+                  if (prev) {
+                    setTaskSearch("");
+                    setVisibleCount(TODO_BATCH_SIZE);
+                  }
+                  return !prev;
+                });
+              }}
+              title="Search focus tasks"
+              style={
+                showSearch
+                  ? {
+                      backgroundColor: surface.accentHex,
+                      borderColor: surface.accentHex,
+                      color: "#ffffff",
+                    }
+                  : {
+                      backgroundColor: surface.subtleBg,
+                      borderColor: surface.subtleBorder,
+                    }
+              }
+              className="w-7 h-7 rounded-full border flex items-center justify-center opacity-90 hover:opacity-100 cursor-pointer transition-colors shrink-0"
+            >
+              <Search className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onImportClick}
+            title="Upload a .txt file (one task per line)"
+            style={{
+              backgroundColor: surface.subtleBg,
+              borderColor: surface.subtleBorder,
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hover:brightness-110 border text-[11px] font-bold opacity-90 hover:opacity-100 cursor-pointer transition-[filter,opacity] whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3 h-3 shrink-0" />
+            <span>Import .txt</span>
+          </button>
+          {completedCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearCompleted}
+              className="text-[11px] font-semibold opacity-75 hover:opacity-100 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Clear Done
+            </button>
+          )}
+        </div>
+      </div>
+      <form
+        onSubmit={handleSubmit}
+        style={{
+          backgroundColor: surface.inputBoxBg,
+          borderColor: surface.inputBoxBorder,
+        }}
+        className="relative z-10 flex items-center gap-2 p-1.5 pl-4 rounded-2xl border transition-colors"
+      >
+        <input
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={newTodoText}
+          onChange={(e) => setNewTodoText(e.target.value)}
+          placeholder="Write a focus task and press Enter..."
+          className="pomo-task-input flex-1 min-w-0 py-1.5 text-[13px] outline-none"
+        />
+        <button
+          type="submit"
+          style={{
+            backgroundColor: surface.accentHex,
+            color: "#ffffff",
+          }}
+          className="px-3.5 py-2 rounded-xl text-[11.5px] font-bold cursor-pointer shrink-0 flex items-center gap-1 shadow-xs hover:brightness-105 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add</span>
+        </button>
+      </form>
+      {showSearch && todos.length > 12 && (
+        <div
+          style={{
+            backgroundColor: surface.subtleBg,
+            borderColor: surface.subtleBorder,
+          }}
+          className="relative z-10 flex items-center gap-2 px-3 py-1.5 rounded-xl border"
+        >
+          <Search
+            className="w-3.5 h-3.5 shrink-0 opacity-70"
+            style={{ color: surface.mutedColor }}
+          />
+          <input
+            type="text"
+            autoFocus
+            value={taskSearch}
+            onChange={(e) => {
+              setTaskSearch(e.target.value);
+              setVisibleCount(TODO_BATCH_SIZE);
+            }}
+            placeholder={`Filter ${todos.length} tasks...`}
+            className="pomo-task-input flex-1 min-w-0 text-[12px] outline-none"
+          />
+          {taskSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setTaskSearch("");
+                setVisibleCount(TODO_BATCH_SIZE);
+              }}
+              aria-label="Clear task search"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+      <div
+        ref={scrollListRef}
+        className="relative z-10 space-y-1.5 max-h-[280px] overflow-y-auto pr-1.5 pomo-scroll"
+      >
+        {filteredTodos.length === 0 ? (
+          <p
+            style={{ color: surface.mutedColor }}
+            className="text-[12px] text-center py-4"
+          >
+            {taskSearch ? (
+              <>No tasks matching &ldquo;{taskSearch}&rdquo;.</>
+            ) : (
+              <>
+                Your task queue is clear — type above or import a{" "}
+                <strong>.txt</strong> file.
+              </>
+            )}
+          </p>
+        ) : (
+          <>
+            {visibleTodos.map((todo) => (
+              <TodoRow
+                key={todo.id}
+                todo={todo}
+                isPinned={activeTaskId === todo.id}
+                showEstPomodoros={showEstPomodoros}
+                accentHex={surface.accentHex}
+                subtleBg={surface.subtleBg}
+                subtleBorder={surface.subtleBorder}
+                onToggle={onToggleTodo}
+                onPin={onPinTodo}
+                onDelete={onDeleteTodo}
+              />
+            ))}
+            {hasMoreTodos && (
+              <div
+                ref={loadMoreSentinelRef}
+                className="pt-1 pb-2 flex justify-center"
+              >
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + TODO_BATCH_SIZE)}
+                  style={{
+                    backgroundColor: surface.subtleBg,
+                    borderColor: surface.subtleBorder,
+                    color: surface.mutedColor,
+                  }}
+                  className="px-3.5 py-1 rounded-full border text-[11px] font-bold hover:opacity-100 opacity-85 cursor-pointer"
+                >
+                  Load more ({filteredTodos.length - clampedVisibleCount} remaining)
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
 export default function PomodoroClient() {
   const supabase = useMemo(() => createClient(), []);
   const tabFirstName = useUserFirstName();
@@ -1245,8 +1660,10 @@ export default function PomodoroClient() {
   const [totalFocusMinutesToday, setTotalFocusMinutesToday] = useState(0);
 
   const [todos, setTodos] = useState<TodoItem[]>([]);
-  const [newTodoText, setNewTodoText] = useState("");
   const [activeTodoId, setActiveTodoId] = useState<string | null>(null);
+  const [customTimerOpen, setCustomTimerOpen] = useState(false);
+  const [customMinsInput, setCustomMinsInput] = useState("25");
+  const [customSecsInput, setCustomSecsInput] = useState("0");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
@@ -1263,7 +1680,8 @@ export default function PomodoroClient() {
   const ambientInputRef = useRef<HTMLInputElement | null>(null);
   const chimeInputRef = useRef<HTMLInputElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
-  const taskInputElRef = useRef<HTMLInputElement | null>(null);
+  const todosRef = useRef<TodoItem[]>([]);
+  const activeTodoIdRef = useRef<string | null>(null);
   const lastWallpaperRetryRef = useRef<number>(0);
 
   const customAmbientAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1289,6 +1707,12 @@ export default function PomodoroClient() {
   useEffect(() => {
     tickSoundEnabledRef.current = tickSoundEnabled;
   }, [tickSoundEnabled]);
+  useEffect(() => {
+    todosRef.current = todos;
+  }, [todos]);
+  useEffect(() => {
+    activeTodoIdRef.current = activeTodoId;
+  }, [activeTodoId]);
 
   const showToast = useCallback(
     (title: string, body: string, durationMs = 4500) => {
@@ -1506,10 +1930,51 @@ export default function PomodoroClient() {
         caret-color: var(--pomo-text) !important;
         transition: background-color 99999s ease-in-out 0s !important;
       }
-      html body.moonday-pomodoro-zen #moonday-pomo-root form input.pomo-task-input[type="text"]::placeholder {
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"],
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"]:hover,
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"]:focus,
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"]:active,
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"]:-webkit-autofill {
+        appearance: none !important;
+        -webkit-appearance: none !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        background-image: none !important;
+        border: 0 none transparent !important;
+        box-shadow: 0 0 0 1000px transparent inset !important;
+        -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+        outline: none !important;
+        color: var(--pomo-text) !important;
+        -webkit-text-fill-color: var(--pomo-text) !important;
+        caret-color: var(--pomo-text) !important;
+        transition: background-color 99999s ease-in-out 0s !important;
+      }
+      html body.moonday-pomodoro-zen #moonday-pomo-root input.pomo-task-input[type="text"]::placeholder {
         color: var(--pomo-muted) !important;
         opacity: 0.9 !important;
         -webkit-text-fill-color: var(--pomo-muted) !important;
+      }
+      .pomo-liquid-card,
+      .pomo-liquid-pill {
+        transform: translate3d(0, 0, 0);
+        backface-visibility: hidden;
+      }
+      .pomo-scroll {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+      }
+      .pomo-scroll::-webkit-scrollbar {
+        width: 5px;
+      }
+      .pomo-scroll::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .pomo-scroll::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.22);
+        border-radius: 9999px;
+      }
+      .pomo-scroll::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.36);
       }
     `;
     document.head.appendChild(styleEl);
@@ -1772,12 +2237,12 @@ export default function PomodoroClient() {
     };
   }, [supabase]);
 
-  // Persist all preferences & local fallback cache safely after hydration
-
+  // Persist all preferences & local fallback cache safely (debounced for 1000+ tasks)
   useEffect(() => {
     if (!hasHydratedRef.current || typeof window === "undefined") return;
-    try {
-      localStorage.setItem(
+    const writeCache = () => {
+      try {
+        localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
           statsDate: statsDateRef.current,
@@ -1818,7 +2283,14 @@ export default function PomodoroClient() {
           totalFocusMinutesToday,
         }),
       );
-    } catch {}
+      } catch {}
+    };
+    const timer = window.setTimeout(writeCache, 350);
+    window.addEventListener("beforeunload", writeCache);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("beforeunload", writeCache);
+    };
   }, [
     focusMins,
     shortBreakMins,
@@ -1863,9 +2335,15 @@ export default function PomodoroClient() {
     isUserIdle &&
     idleDisplayMode !== "off" &&
     !settingsOpen &&
+    !customTimerOpen &&
     !hideTimerCompletely;
   useEffect(() => {
-    if (idleDisplayMode === "off" || settingsOpen || hideTimerCompletely) {
+    if (
+      idleDisplayMode === "off" ||
+      settingsOpen ||
+      customTimerOpen ||
+      hideTimerCompletely
+    ) {
       return;
     }
     let timeout: ReturnType<typeof setTimeout>;
@@ -1891,7 +2369,7 @@ export default function PomodoroClient() {
       clearTimeout(timeout);
       events.forEach((evt) => window.removeEventListener(evt, resetIdle));
     };
-  }, [idleDisplayMode, settingsOpen, hideTimerCompletely]);
+  }, [idleDisplayMode, settingsOpen, customTimerOpen, hideTimerCompletely]);
 
   // 1. Glitch-free, low-latency ambient audio controller (proactive URL expiry refresh)
   
@@ -2191,7 +2669,7 @@ export default function PomodoroClient() {
     return longBreakMins * 60;
   }, [mode, focusMins, shortBreakMins, longBreakMins]);
 
-  const totalModeSeconds = baseModeSeconds + extraSecondsAdded;
+  const totalModeSeconds = Math.max(60, baseModeSeconds + extraSecondsAdded, secondsLeft);
 
   const switchMode = useCallback(
     (nextMode: TimerMode, autoRun = false) => {
@@ -2374,9 +2852,7 @@ export default function PomodoroClient() {
       );
       return;
     }
-    const m = Math.floor(secondsLeft / 60);
-    const s = secondsLeft % 60;
-    const timeFormatted = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    const timeFormatted = formatTimerDigits(secondsLeft);
     const modeLabel =
       mode === "focus"
         ? "Focus"
@@ -2472,19 +2948,89 @@ export default function PomodoroClient() {
     }
   }, [isRunning, strictFocusLock, mode, switchMode, showStrictLockToast]);
 
-  const handleBoostFiveMinutes = useCallback(() => {
-    const boost = 5 * 60;
-    setExtraSecondsAdded((prev) => prev + boost);
-    setSecondsLeft((prev) => {
-      const next = prev + boost;
-      lastTickSecondRef.current = next;
-      return next;
-    });
-    if (endTimeRef.current) {
-      endTimeRef.current += boost * 1000;
+  const handleAdjustMinutes = useCallback(
+    (deltaMins: number) => {
+      if (deltaMins < 0 && isRunning && strictFocusLock && mode === "focus") {
+        showStrictLockToast();
+        return;
+      }
+      const currentLeft = endTimeRef.current
+        ? Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000))
+        : secondsLeftRef.current;
+      const nextLeft = Math.max(
+        60,
+        Math.min(360 * 60, currentLeft + deltaMins * 60),
+      );
+      const appliedDelta = nextLeft - currentLeft;
+      if (appliedDelta === 0) return;
+      secondsLeftRef.current = nextLeft;
+      lastTickSecondRef.current = nextLeft;
+      setSecondsLeft(nextLeft);
+      setExtraSecondsAdded((prev) => prev + appliedDelta);
+      if (endTimeRef.current) {
+        endTimeRef.current = Date.now() + nextLeft * 1000;
+      }
+    },
+    [isRunning, strictFocusLock, mode, showStrictLockToast],
+  );
+  const openCustomTimerModal = useCallback(() => {
+    if (isRunning && strictFocusLock && mode === "focus") {
+      showStrictLockToast();
+      return;
     }
-  }, []);
-
+    const currentSecs = endTimeRef.current
+      ? Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000))
+      : secondsLeftRef.current;
+    setCustomMinsInput(String(Math.floor(currentSecs / 60)));
+    setCustomSecsInput(String(currentSecs % 60));
+    setCustomTimerOpen(true);
+  }, [isRunning, strictFocusLock, mode, showStrictLockToast]);
+  const applyCustomTimerDuration = useCallback(
+    (minsRaw: number, secsRaw: number, startImmediately = false) => {
+      if (isRunning && strictFocusLock && mode === "focus") {
+        showStrictLockToast();
+        return;
+      }
+      const safeMins = Math.max(
+        0,
+        Math.min(360, Number.isFinite(minsRaw) ? Math.floor(minsRaw) : 0),
+      );
+      const safeSecs = Math.max(
+        0,
+        Math.min(59, Number.isFinite(secsRaw) ? Math.floor(secsRaw) : 0),
+      );
+      const totalSecs = Math.max(
+        10,
+        Math.min(360 * 60, safeMins * 60 + safeSecs),
+      );
+      setActivePresetId("custom");
+      setCyclePhaseSync(false);
+      if (safeSecs === 0 && safeMins >= 1) {
+        if (mode === "focus") setFocusMins(safeMins);
+        else if (mode === "shortBreak") setShortBreakMins(safeMins);
+        else setLongBreakMins(safeMins);
+        setExtraSecondsAdded(0);
+      } else {
+        setExtraSecondsAdded(totalSecs - baseModeSeconds);
+      }
+      completedLockRef.current = false;
+      secondsLeftRef.current = totalSecs;
+      lastTickSecondRef.current = totalSecs;
+      setSecondsLeft(totalSecs);
+      setCustomTimerOpen(false);
+      if (startImmediately) {
+        getSharedAudioContext();
+        endTimeRef.current = Date.now() + totalSecs * 1000;
+        setPreviewAmbient(false);
+        setIsRunning(true);
+        setSessionEpoch((e) => e + 1);
+      } else {
+        endTimeRef.current = null;
+        setIsRunning(false);
+      }
+    },
+    [isRunning, strictFocusLock, mode, baseModeSeconds, showStrictLockToast],
+  );
   const toggleFullscreen = useCallback(() => {
     if (typeof document === "undefined") return;
     if (!document.fullscreenElement) {
@@ -2498,15 +3044,16 @@ export default function PomodoroClient() {
 
   const shortcutHandlersRef = useRef({
     settingsOpen,
+    customTimerOpen,
     hideTimerCompletely,
     handleToggleStart,
     handleResetTimer,
     toggleFullscreen,
   });
-
   useEffect(() => {
     shortcutHandlersRef.current = {
       settingsOpen,
+      customTimerOpen,
       hideTimerCompletely,
       handleToggleStart,
       handleResetTimer,
@@ -2514,6 +3061,7 @@ export default function PomodoroClient() {
     };
   }, [
     settingsOpen,
+    customTimerOpen,
     hideTimerCompletely,
     handleToggleStart,
     handleResetTimer,
@@ -2526,13 +3074,18 @@ export default function PomodoroClient() {
 
       const {
         settingsOpen: modalOpen,
+        customTimerOpen: customOpen,
         hideTimerCompletely: wallpaperOnly,
         handleToggleStart: toggleStart,
         handleResetTimer: resetTimer,
         toggleFullscreen: toggleFs,
       } = shortcutHandlersRef.current;
-
       if (e.key === "Escape") {
+        if (customOpen) {
+          e.preventDefault();
+          setCustomTimerOpen(false);
+          return;
+        }
         if (modalOpen) {
           e.preventDefault();
           closeSettings();
@@ -2556,7 +3109,7 @@ export default function PomodoroClient() {
         return;
       }
 
-      if (modalOpen) return;
+      if (modalOpen || customOpen) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -2581,117 +3134,116 @@ export default function PomodoroClient() {
   }, [closeSettings]);
 
   // ============================================================================
-  // SERVER-SYNCED FOCUS TASKS CRUD 
+  // SERVER-SYNCED FOCUS TASKS CRUD (REF-STABILIZED FOR ZERO RE-RENDER LAG)
   // ============================================================================
-
-  const handleAddTodo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = newTodoText.trim();
-    if (!clean) return;
-
-    const shouldPin = !activeTaskObj;
-    const item: TodoItem = {
-      id: createTaskUuid(),
-      text: clean,
-      completed: false,
-      estPomodoros: 1,
-      completedPomodoros: 0,
-    };
-
-    const nextOrder = todos.length;
-    setTodos((prev) => [...prev, item]);
-    if (shouldPin) setActiveTodoId(item.id);
-    setNewTodoText("");
-
-    if (userId) {
-      setTaskSyncState("saving");
-      const { error } = await supabase.from("pomodoro_tasks").insert({
-        id: item.id,
-        user_id: userId,
-        text: item.text,
+  const handleAddTodo = useCallback(
+    async (clean: string) => {
+      if (!clean) return;
+      const currentList = todosRef.current;
+      const hasOpenActive = currentList.some(
+        (t) => t.id === activeTodoIdRef.current && !t.completed,
+      );
+      const shouldPin = !hasOpenActive && !currentList.some((t) => !t.completed);
+      const item: TodoItem = {
+        id: createTaskUuid(),
+        text: clean,
         completed: false,
-        est_pomodoros: item.estPomodoros,
-        completed_pomodoros: 0,
-        is_active: shouldPin,
-        sort_order: nextOrder,
-      });
-      setTaskSyncState(error ? "local" : "synced");
-    }
-  };
-
-  const toggleTodoCompleted = async (id: string) => {
-    const existing = todos.find((t) => t.id === id);
-    if (!existing) return;
-    const nextCompleted = !existing.completed;
-
-    setTodos((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: nextCompleted } : t)),
-    );
-
-    if (userId && isValidUuid(id)) {
-      setTaskSyncState("saving");
-      const { error } = await supabase
-        .from("pomodoro_tasks")
-        .update({ completed: nextCompleted })
-        .eq("id", id)
-        .eq("user_id", userId);
-      setTaskSyncState(error ? "local" : "synced");
-    }
-  };
-
-  const handlePinTodo = async (id: string) => {
-    setActiveTodoId(id);
-
-    if (userId && isValidUuid(id)) {
-      setTaskSyncState("saving");
-      await supabase
-        .from("pomodoro_tasks")
-        .update({ is_active: false })
-        .eq("user_id", userId)
-        .eq("is_active", true)
-        .neq("id", id);
-
-      const { error } = await supabase
-        .from("pomodoro_tasks")
-        .update({ is_active: true })
-        .eq("id", id)
-        .eq("user_id", userId);
-      setTaskSyncState(error ? "local" : "synced");
-    }
-  };
-
-  const deleteTodo = async (id: string) => {
-    const remaining = todos.filter((t) => t.id !== id);
-    const nextOpen =
-      activeTodoId === id ? remaining.find((t) => !t.completed) || null : null;
-
-    setTodos(remaining);
-    if (activeTodoId === id) {
-      setActiveTodoId(nextOpen ? nextOpen.id : null);
-    }
-
-    if (userId && isValidUuid(id)) {
-      setTaskSyncState("saving");
-      const { error } = await supabase
-        .from("pomodoro_tasks")
-        .delete()
-        .eq("id", id)
-        .eq("user_id", userId);
-
-      if (!error && nextOpen && isValidUuid(nextOpen.id)) {
+        estPomodoros: 1,
+        completedPomodoros: 0,
+      };
+      const nextOrder = currentList.length;
+      setTodos((prev) => [...prev, item]);
+      if (shouldPin) setActiveTodoId(item.id);
+      if (userId) {
+        setTaskSyncState("saving");
+        const { error } = await supabase.from("pomodoro_tasks").insert({
+          id: item.id,
+          user_id: userId,
+          text: item.text,
+          completed: false,
+          est_pomodoros: item.estPomodoros,
+          completed_pomodoros: 0,
+          is_active: shouldPin,
+          sort_order: nextOrder,
+        });
+        setTaskSyncState(error ? "local" : "synced");
+      }
+    },
+    [userId, supabase],
+  );
+  const toggleTodoCompleted = useCallback(
+    async (id: string) => {
+      const existing = todosRef.current.find((t) => t.id === id);
+      if (!existing) return;
+      const nextCompleted = !existing.completed;
+      setTodos((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, completed: nextCompleted } : t)),
+      );
+      if (userId && isValidUuid(id)) {
+        setTaskSyncState("saving");
+        const { error } = await supabase
+          .from("pomodoro_tasks")
+          .update({ completed: nextCompleted })
+          .eq("id", id)
+          .eq("user_id", userId);
+        setTaskSyncState(error ? "local" : "synced");
+      }
+    },
+    [userId, supabase],
+  );
+  const handlePinTodo = useCallback(
+    async (id: string) => {
+      setActiveTodoId(id);
+      if (userId && isValidUuid(id)) {
+        setTaskSyncState("saving");
         await supabase
           .from("pomodoro_tasks")
+          .update({ is_active: false })
+          .eq("user_id", userId)
+          .eq("is_active", true)
+          .neq("id", id);
+        const { error } = await supabase
+          .from("pomodoro_tasks")
           .update({ is_active: true })
-          .eq("id", nextOpen.id)
+          .eq("id", id)
           .eq("user_id", userId);
+        setTaskSyncState(error ? "local" : "synced");
       }
-      setTaskSyncState(error ? "local" : "synced");
-    }
-  };
-
-  const handleClearCompletedTodos = async () => {
+    },
+    [userId, supabase],
+  );
+  const deleteTodo = useCallback(
+    async (id: string) => {
+      const remaining = todosRef.current.filter((t) => t.id !== id);
+      const wasActive = activeTodoIdRef.current === id;
+      const nextOpen = wasActive
+        ? remaining.find((t) => !t.completed) || null
+        : null;
+      setTodos(remaining);
+      if (wasActive) {
+        setActiveTodoId(nextOpen ? nextOpen.id : null);
+      }
+      if (userId && isValidUuid(id)) {
+        setTaskSyncState("saving");
+        const { error } = await supabase
+          .from("pomodoro_tasks")
+          .delete()
+          .eq("id", id)
+          .eq("user_id", userId);
+        if (!error && nextOpen && isValidUuid(nextOpen.id)) {
+          await supabase
+            .from("pomodoro_tasks")
+            .update({ is_active: true })
+            .eq("id", nextOpen.id)
+            .eq("user_id", userId);
+        }
+        setTaskSyncState(error ? "local" : "synced");
+      }
+    },
+    [userId, supabase],
+  );
+  const handleClearCompletedTodos = useCallback(async () => {
     setTodos((prev) => prev.filter((t) => !t.completed));
-
     if (userId) {
       setTaskSyncState("saving");
       const { error } = await supabase
@@ -2701,8 +3253,10 @@ export default function PomodoroClient() {
         .eq("completed", true);
       setTaskSyncState(error ? "local" : "synced");
     }
-  };
-
+  }, [userId, supabase]);
+  const handleOpenTxtImport = useCallback(() => {
+    txtInputRef.current?.click();
+  }, []);
   const handleTxtTodoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2713,9 +3267,7 @@ export default function PomodoroClient() {
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-
       if (lines.length === 0) return;
-
       const imported: TodoItem[] = lines.map((rawLine) => {
         const isDone =
           rawLine.startsWith("[x]") ||
@@ -2732,15 +3284,14 @@ export default function PomodoroClient() {
           completedPomodoros: 0,
         };
       });
-
-      const baseOrder = todos.length;
-      const firstOpen = !activeTaskObj
+      const currentList = todosRef.current;
+      const baseOrder = currentList.length;
+      const hasOpenExisting = currentList.some((t) => !t.completed);
+      const firstOpen = !hasOpenExisting
         ? imported.find((t) => !t.completed) || null
         : null;
-
       setTodos((prev) => [...prev, ...imported]);
       if (firstOpen) setActiveTodoId(firstOpen.id);
-
       if (userId) {
         setTaskSyncState("saving");
         const payload = imported.map((t, idx) => ({
@@ -2753,10 +3304,18 @@ export default function PomodoroClient() {
           is_active: firstOpen ? t.id === firstOpen.id : false,
           sort_order: baseOrder + idx,
         }));
-        const { error } = await supabase.from("pomodoro_tasks").insert(payload);
-        setTaskSyncState(error ? "local" : "synced");
+        let hadError = false;
+        const CHUNK = 200;
+        for (let i = 0; i < payload.length; i += CHUNK) {
+          const slice = payload.slice(i, i + CHUNK);
+          const { error } = await supabase.from("pomodoro_tasks").insert(slice);
+          if (error) {
+            hadError = true;
+            break;
+          }
+        }
+        setTaskSyncState(hadError ? "local" : "synced");
       }
-
       showToast(
         "To-Do List Imported",
         `Added ${imported.length} tasks from ${file.name}.`,
@@ -2766,9 +3325,8 @@ export default function PomodoroClient() {
     reader.readAsText(file);
     e.target.value = "";
   };
-
   const handleExportTodosTxt = () => {
-    const lines = todos.map(
+    const lines = todosRef.current.map(
       (t) =>
         `${t.completed ? "[x]" : "[ ]"} ${t.text} (${t.completedPomodoros}/${t.estPomodoros} pomodoros)`,
     );
@@ -2784,7 +3342,6 @@ export default function PomodoroClient() {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-
   const handleBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2840,117 +3397,114 @@ export default function PomodoroClient() {
   };
 
   // ============================================================================
-  // EYE-COMFORT LIQUID GLASS SURFACE SYSTEM 
+  // NATURAL APPLE LIQUID GLASS SURFACE SYSTEM (SMOOTH VELVET REFRACTION)
   // ============================================================================
-
   const activeSurface = useMemo(() => {
-    // 1. Live Wallpaper -> Crystal-Clear Dynamic Apple Liquid Glass
+    // 1. Live Wallpaper -> Natural Frosted Optical Liquid Glass
     if (isLiveWallpaperActive) {
       const glassAccent = activeTheme.isDark
         ? activeTheme.accentHex
         : "#e8a5bc";
-      const playingBoost = shouldPlayLiveVideo;
       return {
         isGlass: true,
         isDark: true,
         accentHex: glassAccent,
         textColor: "#ffffff",
-        mutedColor: "rgba(255, 255, 255, 0.76)",
-        modalBg: "rgba(18, 18, 24, 0.8)",
+        mutedColor: "rgba(255, 255, 255, 0.78)",
+        modalBg: "rgba(18, 18, 24, 0.78)",
         cardStyle: {
-          background: playingBoost
-            ? "linear-gradient(150deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.08) 100%)"
-            : "linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.025) 50%, rgba(255, 255, 255, 0.06) 100%)",
-          backdropFilter: "blur(20px) saturate(210%) brightness(1.04)",
-          WebkitBackdropFilter: "blur(20px) saturate(210%) brightness(1.04)",
-          border: "1px solid rgba(255, 255, 255, 0.26)",
+          background:
+            "linear-gradient(165deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 42%, rgba(12, 12, 18, 0.18) 100%)",
+          backdropFilter: "blur(20px) saturate(185%) brightness(1.03)",
+          WebkitBackdropFilter: "blur(20px) saturate(185%) brightness(1.03)",
+          border: "1px solid rgba(255, 255, 255, 0.16)",
           boxShadow:
-            "0 24px 64px -14px rgba(0, 0, 0, 0.45), inset 0 1.5px 1px rgba(255, 255, 255, 0.44), inset 1px 0 1px rgba(255, 255, 255, 0.16), inset 0 -1px 1px rgba(0, 0, 0, 0.28)",
+            "0 24px 60px -16px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(0, 0, 0, 0.22)",
           isolation: "isolate",
         } as React.CSSProperties,
         pillStyle: {
           background:
-            "linear-gradient(150deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.09) 100%)",
-          backdropFilter: "blur(18px) saturate(200%) brightness(1.03)",
-          WebkitBackdropFilter: "blur(18px) saturate(200%) brightness(1.03)",
-          border: "1px solid rgba(255, 255, 255, 0.26)",
+            "linear-gradient(165deg, rgba(255, 255, 255, 0.12) 0%, rgba(18, 18, 24, 0.18) 100%)",
+          backdropFilter: "blur(18px) saturate(180%) brightness(1.03)",
+          WebkitBackdropFilter: "blur(18px) saturate(180%) brightness(1.03)",
+          border: "1px solid rgba(255, 255, 255, 0.17)",
           boxShadow:
-            "0 12px 32px -6px rgba(0, 0, 0, 0.34), inset 0 1px 1px rgba(255, 255, 255, 0.44), inset 0 -1px 1px rgba(0, 0, 0, 0.2)",
+            "0 10px 28px -8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.25)",
           color: "#ffffff",
           isolation: "isolate",
         } as React.CSSProperties,
-        inputBoxBg: "rgba(255, 255, 255, 0.07)",
-        inputBoxBorder: "rgba(255, 255, 255, 0.24)",
+        inputBoxBg: "rgba(255, 255, 255, 0.065)",
+        inputBoxBorder: "rgba(255, 255, 255, 0.17)",
         subtleBg: "rgba(255, 255, 255, 0.07)",
-        subtleBorder: "rgba(255, 255, 255, 0.2)",
+        subtleBorder: "rgba(255, 255, 255, 0.15)",
         rootBackground: "#09080b",
       };
     }
-
-    // 2. Still Wallpaper 
-
+    // 2. Still Wallpaper -> Natural Adaptive Liquid Glass
     if (isStillWallpaperActive && activeStillAdaptivePalette) {
       const [tr, tg, tb] = activeStillAdaptivePalette.tintRgb;
-      const alphaTop = activeStillAdaptivePalette.isDark ? 0.38 : 0.62;
-      const alphaMid = activeStillAdaptivePalette.isDark ? 0.22 : 0.46;
-      const filterStr = activeStillAdaptivePalette.isDark
-        ? "blur(20px) saturate(190%)"
-        : "blur(20px) saturate(135%) brightness(0.95)";
-      const pillFilterStr = activeStillAdaptivePalette.isDark
-        ? "blur(18px) saturate(185%)"
-        : "blur(18px) saturate(130%) brightness(0.95)";
+      const isDarkGlass = activeStillAdaptivePalette.isDark;
+      const alphaTop = isDarkGlass ? 0.3 : 0.52;
+      const alphaMid = isDarkGlass ? 0.18 : 0.38;
+      const filterStr = isDarkGlass
+        ? "blur(20px) saturate(175%)"
+        : "blur(20px) saturate(145%)";
+      const pillFilterStr = isDarkGlass
+        ? "blur(18px) saturate(170%)"
+        : "blur(18px) saturate(140%)";
       return {
         isGlass: true,
-        isDark: activeStillAdaptivePalette.isDark,
+        isDark: isDarkGlass,
         accentHex: activeStillAdaptivePalette.accentHex,
         textColor: activeStillAdaptivePalette.textColor,
         mutedColor: activeStillAdaptivePalette.mutedColor,
         modalBg: activeStillAdaptivePalette.modalBg,
         cardStyle: {
-          background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 52%, rgba(${tr}, ${tg}, ${tb}, ${alphaTop - 0.06}) 100%)`,
+          background: `linear-gradient(160deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 100%)`,
           backdropFilter: filterStr,
           WebkitBackdropFilter: filterStr,
-          border: `1px solid ${activeStillAdaptivePalette.borderColor}`,
-          boxShadow: activeStillAdaptivePalette.isDark
-            ? "0 24px 60px -14px rgba(0, 0, 0, 0.42), inset 0 1.5px 1px rgba(255, 255, 255, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.22)"
-            : "0 18px 46px -14px rgba(25, 20, 22, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.38), inset 0 -1px 1px rgba(25, 20, 22, 0.08)",
+          border: isDarkGlass
+            ? "1px solid rgba(255, 255, 255, 0.15)"
+            : "1px solid rgba(255, 255, 255, 0.42)",
+          boxShadow: isDarkGlass
+            ? "0 24px 60px -16px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.2)"
+            : "0 18px 46px -14px rgba(25, 20, 22, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(25, 20, 22, 0.06)",
           isolation: "isolate",
         } as React.CSSProperties,
         pillStyle: {
-          background: `linear-gradient(150deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop + 0.04}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 100%)`,
+          background: `linear-gradient(160deg, rgba(${tr}, ${tg}, ${tb}, ${alphaTop + 0.04}) 0%, rgba(${tr}, ${tg}, ${tb}, ${alphaMid}) 100%)`,
           backdropFilter: pillFilterStr,
           WebkitBackdropFilter: pillFilterStr,
-          border: `1px solid ${activeStillAdaptivePalette.borderColor}`,
-          boxShadow: activeStillAdaptivePalette.isDark
-            ? "0 10px 28px rgba(0, 0, 0, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.34)"
-            : "0 10px 26px rgba(25, 20, 22, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.36)",
+          border: isDarkGlass
+            ? "1px solid rgba(255, 255, 255, 0.16)"
+            : "1px solid rgba(255, 255, 255, 0.44)",
+          boxShadow: isDarkGlass
+            ? "0 10px 26px -6px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22)"
+            : "0 10px 26px -8px rgba(25, 20, 22, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.5)",
           color: activeStillAdaptivePalette.textColor,
           isolation: "isolate",
         } as React.CSSProperties,
-        inputBoxBg: activeStillAdaptivePalette.isDark
-          ? "rgba(255, 255, 255, 0.08)"
-          : "rgba(33, 27, 30, 0.065)",
+        inputBoxBg: isDarkGlass
+          ? "rgba(255, 255, 255, 0.07)"
+          : "rgba(33, 27, 30, 0.06)",
         inputBoxBorder: activeStillAdaptivePalette.borderColor,
-        subtleBg: activeStillAdaptivePalette.isDark
-          ? "rgba(255, 255, 255, 0.08)"
+        subtleBg: isDarkGlass
+          ? "rgba(255, 255, 255, 0.07)"
           : "rgba(33, 27, 30, 0.055)",
         subtleBorder: activeStillAdaptivePalette.borderColor,
         rootBackground: activeStillAdaptivePalette.baseHex,
       };
     }
-
-    // 3. Illustrated Sanctuary Theme 
-
+    // 3. Illustrated Sanctuary Theme -> Smooth Frosted Porcelain / Velvet Glass
     const borderCol = activeTheme.isDark
-      ? "rgba(255, 255, 255, 0.2)"
-      : "rgba(38, 28, 32, 0.14)";
+      ? "rgba(255, 255, 255, 0.14)"
+      : "rgba(38, 28, 32, 0.12)";
     const cardFilter = activeTheme.isDark
-      ? "blur(20px) saturate(180%)"
-      : "blur(20px) saturate(130%) brightness(0.96)";
+      ? "blur(20px) saturate(175%)"
+      : "blur(20px) saturate(135%)";
     const pillFilter = activeTheme.isDark
-      ? "blur(18px) saturate(180%)"
-      : "blur(18px) saturate(125%) brightness(0.96)";
-
+      ? "blur(18px) saturate(170%)"
+      : "blur(18px) saturate(130%)";
     return {
       isGlass: true,
       isDark: activeTheme.isDark,
@@ -2964,8 +3518,8 @@ export default function PomodoroClient() {
         WebkitBackdropFilter: cardFilter,
         border: `1px solid ${borderCol}`,
         boxShadow: activeTheme.isDark
-          ? "0 24px 64px -14px rgba(0, 0, 0, 0.42), inset 0 1.5px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 1px rgba(0, 0, 0, 0.24)"
-          : "0 18px 46px -14px rgba(38, 28, 32, 0.15), inset 0 1px 1px rgba(255, 255, 255, 0.36), inset 0 -1px 1px rgba(38, 28, 32, 0.07)",
+          ? "0 24px 60px -16px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.22)"
+          : "0 18px 46px -14px rgba(38, 28, 32, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(38, 28, 32, 0.06)",
         isolation: "isolate",
       } as React.CSSProperties,
       pillStyle: {
@@ -2974,22 +3528,22 @@ export default function PomodoroClient() {
         WebkitBackdropFilter: pillFilter,
         border: `1px solid ${borderCol}`,
         boxShadow: activeTheme.isDark
-          ? "0 10px 28px rgba(0, 0, 0, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.28)"
-          : "0 10px 26px rgba(38, 28, 32, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.34)",
+          ? "0 10px 26px -6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2)"
+          : "0 10px 26px -8px rgba(38, 28, 32, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.5)",
         color: activeTheme.textColor,
         isolation: "isolate",
       } as React.CSSProperties,
       inputBoxBg: activeTheme.isDark
-        ? "rgba(255, 255, 255, 0.08)"
+        ? "rgba(255, 255, 255, 0.07)"
         : "rgba(38, 28, 32, 0.06)",
       inputBoxBorder: activeTheme.isDark
-        ? "rgba(255, 255, 255, 0.18)"
-        : "rgba(38, 28, 32, 0.14)",
+        ? "rgba(255, 255, 255, 0.15)"
+        : "rgba(38, 28, 32, 0.13)",
       subtleBg: activeTheme.isDark
         ? "rgba(255, 255, 255, 0.07)"
         : "rgba(38, 28, 32, 0.055)",
       subtleBorder: activeTheme.isDark
-        ? "rgba(255, 255, 255, 0.15)"
+        ? "rgba(255, 255, 255, 0.13)"
         : "rgba(38, 28, 32, 0.11)",
       rootBackground: isStillWallpaperActive
         ? "#0b090c"
@@ -2999,32 +3553,30 @@ export default function PomodoroClient() {
     isLiveWallpaperActive,
     isStillWallpaperActive,
     activeStillAdaptivePalette,
-    shouldPlayLiveVideo,
     activeTheme,
   ]);
-
-  
-  useEffect(() => {
-    const el = taskInputElRef.current;
-    if (!el) return;
-    el.style.setProperty("background", "transparent", "important");
-    el.style.setProperty("background-color", "transparent", "important");
-    el.style.setProperty("background-image", "none", "important");
-    el.style.setProperty("border", "none", "important");
-    el.style.setProperty("box-shadow", "none", "important");
-    el.style.setProperty("color", activeSurface.textColor, "important");
-  }, [activeSurface.textColor, activeSurface.isDark]);
-
+  const taskSurface = useMemo<TaskSurfaceTheme>(
+    () => ({
+      isGlass: activeSurface.isGlass,
+      isDark: activeSurface.isDark,
+      accentHex: activeSurface.accentHex,
+      textColor: activeSurface.textColor,
+      mutedColor: activeSurface.mutedColor,
+      cardStyle: activeSurface.cardStyle,
+      inputBoxBg: activeSurface.inputBoxBg,
+      inputBoxBorder: activeSurface.inputBoxBorder,
+      subtleBg: activeSurface.subtleBg,
+      subtleBorder: activeSurface.subtleBorder,
+    }),
+    [activeSurface],
+  );
   const progressRatio = useMemo(() => {
     const total = Math.max(1, totalModeSeconds);
     return Math.min(1, Math.max(0, (total - secondsLeft) / total));
   }, [totalModeSeconds, secondsLeft]);
 
-  const formatTimerDigits = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  };
+  const formattedTimerDisplay = formatTimerDigits(secondsLeft);
+  const isLongTimerDisplay = formattedTimerDisplay.length > 5;
 
   const timerFontFamily =
     fontStyle === "serif"
@@ -3090,7 +3642,7 @@ export default function PomodoroClient() {
           "--pomo-muted": activeSurface.mutedColor,
         } as React.CSSProperties
       }
-      className="fixed inset-0 z-[60] w-screen h-screen overflow-y-auto overflow-x-hidden select-none transition-colors duration-700 flex flex-col justify-between"
+      className="fixed inset-0 z-[60] w-screen h-screen overflow-y-auto overflow-x-hidden select-none transition-colors duration-700 flex flex-col justify-between pomo-scroll"
     >
       {/* BACKGROUND LAYER: OVERSCANNED BLUR WRAPPER PREVENTS EDGE VIGNETTE BLEED */}
 
@@ -3293,12 +3845,12 @@ export default function PomodoroClient() {
       {/* TOP BAR */}
       
       <div
-        className={`relative z-20 w-full px-6 sm:px-10 pt-6 flex items-start justify-between transition-opacity duration-500 ${uiVisibilityClass}`}
+        className={`relative z-20 shrink-0 w-full px-6 sm:px-10 pt-6 flex items-start justify-between transition-opacity duration-500 ${uiVisibilityClass}`}
       >
         <Link
           href="/"
           style={activeSurface.pillStyle}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-semibold opacity-90 hover:opacity-100 transition-all"
+          className="pomo-liquid-pill relative overflow-hidden inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-semibold opacity-90 hover:opacity-100 transition-[opacity,transform] active:scale-[0.98]"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Sanctuary</span>
@@ -3319,33 +3871,20 @@ export default function PomodoroClient() {
       </div>
 
       {/* CENTER TIMER & TASKS */}
-
       <div
         className={`relative z-20 flex-1 flex flex-col items-center justify-center px-4 py-4 pb-24 max-w-[520px] w-full mx-auto space-y-6 transition-opacity duration-500 ${uiVisibilityClass}`}
       >
         <div
           style={activeSurface.cardStyle}
-          className="w-full rounded-[44px] px-6 py-8 sm:px-10 sm:py-9 flex flex-col items-center text-center relative overflow-hidden transition-colors duration-500"
+          className={`w-full shrink-0 rounded-[44px] px-6 py-8 sm:px-10 sm:py-9 flex flex-col items-center text-center relative overflow-hidden ${activeSurface.isGlass ? "pomo-liquid-card" : ""}`}
         >
-          {/* Subtle Top Rim Highlight */}
-
-          {activeSurface.isGlass && (
-            <div
-              className="pointer-events-none absolute inset-x-10 top-0 h-px"
-              style={{
-                background: activeSurface.isDark
-                  ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.62), transparent)"
-                  : "linear-gradient(90deg, transparent, rgba(255,255,255,0.42), transparent)",
-              }}
-            />
-          )}
-
+          {/* Mode Selector Pill */}
           <div
             style={{
               backgroundColor: activeSurface.subtleBg,
               borderColor: activeSurface.subtleBorder,
             }}
-            className="relative z-10 inline-flex p-1 rounded-full border mb-5"
+            className="relative z-10 inline-flex items-center p-1 rounded-full border mb-5"
           >
             {(
               [
@@ -3371,35 +3910,36 @@ export default function PomodoroClient() {
                       ? {
                           backgroundColor: activeSurface.accentHex,
                           color: "#ffffff",
-                          boxShadow: "0 4px 14px rgba(0, 0, 0, 0.2)",
+                          boxShadow: "0 4px 14px rgba(0, 0, 0, 0.22)",
                         }
                       : { color: activeSurface.mutedColor }
                   }
-                  className="px-4 py-1.5 rounded-full text-[11.5px] font-bold tracking-wide transition-all cursor-pointer"
+                  className="px-4 py-1.5 rounded-full text-[11.5px] font-bold tracking-wide whitespace-nowrap transition-[background-color,color] duration-200 cursor-pointer"
                 >
                   {tab.label}
                 </button>
               );
             })}
           </div>
-
+          {/* Active Focus Task — Full Non-Cropping Typography */}
           {activeTaskObj && (
             <div
               style={{
-                color: activeSurface.mutedColor,
+                color: activeSurface.textColor,
                 backgroundColor: activeSurface.subtleBg,
                 borderColor: activeSurface.subtleBorder,
               }}
-              className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[11.5px] font-medium max-w-[340px] mb-2"
+              className="relative z-10 inline-flex items-start gap-2 px-4 py-2 rounded-[20px] border text-[12.5px] sm:text-[13px] font-medium leading-[1.48] tracking-[-0.005em] w-fit max-w-full sm:max-w-[420px] max-h-[108px] overflow-y-auto mb-2.5 text-left pomo-scroll"
             >
               <Target
-                className="w-3 h-3 shrink-0"
+                className="w-3.5 h-3.5 shrink-0 mt-[3px]"
                 style={{ color: activeSurface.accentHex }}
               />
-              <span className="truncate">{activeTaskObj.text}</span>
+              <span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] opacity-95">
+                {activeTaskObj.text}
+              </span>
             </div>
           )}
-
           {visualStyle === "ring" ? (
             <div className="relative z-10 w-[280px] h-[280px] sm:w-[310px] sm:h-[310px] flex items-center justify-center my-1">
               <svg className="w-full h-full" viewBox="0 0 340 340">
@@ -3465,7 +4005,6 @@ export default function PomodoroClient() {
                   />
                 </g>
               </svg>
-
               <div className="absolute inset-0 flex flex-col items-center justify-center px-6">
                 <span
                   style={{ color: activeSurface.accentHex }}
@@ -3479,19 +4018,34 @@ export default function PomodoroClient() {
                       ? "Inhale 4s • Exhale 6s"
                       : "Rest & Recharge"}
                 </span>
-
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={openCustomTimerModal}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openCustomTimerModal();
+                    }
+                  }}
+                  title="Click to set custom timer"
+                  aria-label={`Timer ${formattedTimerDisplay}. Click to set custom duration.`}
                   style={{
                     fontFamily: timerFontFamily,
+                    fontSize: isLongTimerDisplay
+                      ? "clamp(44px, 5vw, 54px)"
+                      : "clamp(64px, 6.5vw, 74px)",
+                    lineHeight: 1,
+                    letterSpacing: "-0.02em",
+                    color: activeSurface.textColor,
                     textShadow: activeSurface.isDark
                       ? "0 2px 18px rgba(0, 0, 0, 0.38)"
                       : undefined,
                   }}
-                  className="text-[64px] sm:text-[74px] font-normal tracking-tight leading-none tabular-nums"
+                  className="font-normal tabular-nums cursor-pointer hover:opacity-85 transition-opacity"
                 >
-                  {formatTimerDigits(secondsLeft)}
+                  {formattedTimerDisplay}
                 </div>
-
                 <div className="flex flex-wrap items-center justify-center gap-1.5 mt-4 max-w-[190px]">
                   {Array.from({ length: Math.min(16, dailyGoal) }).map(
                     (_, i) => {
@@ -3504,7 +4058,7 @@ export default function PomodoroClient() {
                               ? { backgroundColor: activeSurface.accentHex }
                               : undefined
                           }
-                          className={`w-2 h-2 rounded-full transition-all ${
+                          className={`w-2 h-2 rounded-full transition-transform ${
                             done ? "scale-110 shadow-xs" : "bg-current/20"
                           }`}
                         />
@@ -3526,23 +4080,38 @@ export default function PomodoroClient() {
                     ? "Breathe Slowly • Inhale 4s, Exhale 6s"
                     : "Restorative Break"}
               </span>
-
               <div
-                style={{
-                  fontFamily: timerFontFamily,
+                  role="button"
+                  tabIndex={0}
+                  onClick={openCustomTimerModal}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openCustomTimerModal();
+                    }
+                  }}
+                  title="Click to set custom timer"
+                  aria-label={`Timer ${formattedTimerDisplay}. Click to set custom duration.`}
+                  style={{
+                    fontFamily: timerFontFamily,
+                  fontSize: isLongTimerDisplay
+                    ? "clamp(58px, 6.5vw, 74px)"
+                    : "clamp(78px, 8vw, 92px)",
+                  lineHeight: 1,
+                  letterSpacing: "-0.02em",
+                  color: activeSurface.textColor,
                   textShadow: activeSurface.isDark
                     ? "0 2px 18px rgba(0, 0, 0, 0.38)"
                     : undefined,
                 }}
-                className="text-[78px] sm:text-[92px] font-normal tracking-tight leading-none tabular-nums"
-              >
-                {formatTimerDigits(secondsLeft)}
-              </div>
-
+                  className="font-normal tabular-nums cursor-pointer hover:opacity-85 transition-opacity"
+                >
+                  {formattedTimerDisplay}
+                </div>
               {visualStyle === "bar" && (
                 <div className="w-full max-w-[300px] mx-auto h-1.5 rounded-full bg-current/15 overflow-hidden">
                   <div
-                    className="h-full transition-all duration-500 rounded-full"
+                    className="h-full transition-[width] duration-500 rounded-full"
                     style={{
                       width: `${progressRatio * 100}%`,
                       backgroundColor: activeSurface.accentHex,
@@ -3552,31 +4121,40 @@ export default function PomodoroClient() {
               )}
             </div>
           )}
-
+          {/* Control Dock with -5m and +5m */}
           <div
             style={{
               backgroundColor: activeSurface.subtleBg,
               borderColor: activeSurface.subtleBorder,
             }}
-            className="relative z-10 inline-flex items-center gap-2.5 p-1.5 rounded-full border mt-3"
+            className="relative z-10 inline-flex items-center gap-1.5 sm:gap-2 p-1.5 rounded-full border mt-3"
           >
             <button
               type="button"
               onClick={handleResetTimer}
               title="Reset Timer (R)"
-              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-all"
+              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-[background-color,opacity]"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
-
+            <button
+              type="button"
+              disabled={secondsLeft <= 60}
+              onClick={() => handleAdjustMinutes(-5)}
+              title="Subtract 5 Minutes"
+              className="px-2.5 h-10 rounded-full hover:bg-current/10 text-[11px] font-bold opacity-85 hover:opacity-100 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed transition-[background-color,opacity] tabular-nums"
+            >
+              -5m
+            </button>
             <button
               type="button"
               onClick={handleToggleStart}
               style={{
                 backgroundColor: activeSurface.accentHex,
                 color: "#ffffff",
+                boxShadow: "0 6px 18px -4px rgba(0, 0, 0, 0.3)",
               }}
-              className="px-8 py-3 rounded-full text-[13.5px] font-bold tracking-wide flex items-center gap-2 shadow-md hover:brightness-105 cursor-pointer transition-all"
+              className="px-7 py-3 rounded-full text-[13.5px] font-bold tracking-wide flex items-center gap-2 hover:brightness-105 active:scale-[0.98] cursor-pointer transition-[filter,transform] whitespace-nowrap"
             >
               {isRunning ? (
                 <>
@@ -3592,263 +4170,40 @@ export default function PomodoroClient() {
                 </>
               )}
             </button>
-
             <button
               type="button"
-              onClick={handleBoostFiveMinutes}
+              disabled={secondsLeft >= 360 * 60}
+              onClick={() => handleAdjustMinutes(5)}
               title="Add 5 Minutes"
-              className="px-2.5 h-10 rounded-full hover:bg-current/10 text-[11px] font-bold opacity-85 hover:opacity-100 cursor-pointer transition-all tabular-nums"
+              className="px-2.5 h-10 rounded-full hover:bg-current/10 text-[11px] font-bold opacity-85 hover:opacity-100 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed transition-[background-color,opacity] tabular-nums"
             >
               +5m
             </button>
-
             <button
               type="button"
               onClick={handleSkipPhase}
               title="Skip to Next Phase"
-              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-all"
+              className="w-10 h-10 rounded-full hover:bg-current/10 flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer transition-[background-color,opacity]"
             >
               <SkipForward className="w-4 h-4" />
             </button>
           </div>
         </div>
-
-        {/* TO-DO LIST (SERVER-SYNCED TO SUPABASE) */}
-
-        <div
-          style={activeSurface.cardStyle}
-          className="w-full rounded-[32px] p-5 sm:p-6 space-y-3.5 relative overflow-hidden transition-colors duration-500"
-        >
-          {activeSurface.isGlass && (
-            <div
-              className="pointer-events-none absolute inset-x-8 top-0 h-px"
-              style={{
-                background: activeSurface.isDark
-                  ? "linear-gradient(90deg, transparent, rgba(255,255,255,0.56), transparent)"
-                  : "linear-gradient(90deg, transparent, rgba(255,255,255,0.38), transparent)",
-              }}
-            />
-          )}
-
-          <div className="relative z-10 flex items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.18em]">
-                Focus Tasks
-              </span>
-              <span
-                style={{ color: activeSurface.mutedColor }}
-                className="text-[11px] font-semibold tabular-nums"
-              >
-                {todos.filter((t) => t.completed).length} of {todos.length}
-              </span>
-              <span
-                title={
-                  taskSyncState === "synced"
-                    ? "Tasks synced to server"
-                    : taskSyncState === "saving"
-                      ? "Syncing tasks to server..."
-                      : taskSyncState === "loading"
-                        ? "Loading saved tasks..."
-                        : "Saved locally (sign in or run SQL for server sync)"
-                }
-                style={{ color: activeSurface.mutedColor }}
-                className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-80"
-              >
-                {taskSyncState === "local" ? (
-                  <CloudOff className="w-3 h-3" />
-                ) : (
-                  <Cloud className="w-3 h-3" />
-                )}
-                <span className="hidden sm:inline">
-                  {taskSyncState === "synced"
-                    ? "Synced"
-                    : taskSyncState === "saving"
-                      ? "Saving..."
-                      : taskSyncState === "loading"
-                        ? "Syncing..."
-                        : "Local"}
-                </span>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => txtInputRef.current?.click()}
-                title="Upload a .txt file (one task per line)"
-                style={{
-                  backgroundColor: activeSurface.subtleBg,
-                  borderColor: activeSurface.subtleBorder,
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hover:brightness-110 border text-[11px] font-bold opacity-90 hover:opacity-100 cursor-pointer transition-all"
-              >
-                <Upload className="w-3 h-3" />
-                <span>Import .txt</span>
-              </button>
-
-              {todos.some((t) => t.completed) && (
-                <button
-                  type="button"
-                  onClick={handleClearCompletedTodos}
-                  className="text-[11px] font-semibold opacity-70 hover:opacity-100 cursor-pointer"
-                >
-                  Clear Done
-                </button>
-              )}
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleAddTodo}
-            style={{
-              backgroundColor: activeSurface.inputBoxBg,
-              borderColor: activeSurface.inputBoxBorder,
-            }}
-            className="relative z-10 flex items-center gap-2 p-1.5 pl-4 rounded-2xl border transition-colors"
-          >
-            <input
-              ref={(el) => {
-                taskInputElRef.current = el;
-                if (el) {
-                  el.style.setProperty(
-                    "background",
-                    "transparent",
-                    "important",
-                  );
-                  el.style.setProperty(
-                    "background-color",
-                    "transparent",
-                    "important",
-                  );
-                  el.style.setProperty("background-image", "none", "important");
-                  el.style.setProperty("border", "none", "important");
-                  el.style.setProperty("box-shadow", "none", "important");
-                  el.style.setProperty(
-                    "color",
-                    activeSurface.textColor,
-                    "important",
-                  );
-                }
-              }}
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={newTodoText}
-              onChange={(e) => setNewTodoText(e.target.value)}
-              placeholder="Write a focus task and press Enter..."
-              className="pomo-task-input flex-1 min-w-0 py-1.5 text-[13px] outline-none"
-            />
-            <button
-              type="submit"
-              style={{
-                backgroundColor: activeSurface.accentHex,
-                color: "#ffffff",
-              }}
-              className="px-3.5 py-2 rounded-xl text-[11.5px] font-bold cursor-pointer shrink-0 flex items-center gap-1 shadow-xs hover:brightness-105 transition-all"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add</span>
-            </button>
-          </form>
-
-          <div className="relative z-10 space-y-1.5 max-h-[195px] overflow-y-auto pr-1">
-            {todos.length === 0 ? (
-              <p
-                style={{ color: activeSurface.mutedColor }}
-                className="text-[12px] text-center py-4"
-              >
-                Your task queue is clear — type above or import a{" "}
-                <strong>.txt</strong> file.
-              </p>
-            ) : (
-              todos.map((todo) => {
-                const isPinned = activeTaskObj?.id === todo.id;
-                return (
-                  <div
-                    key={todo.id}
-                    style={
-                      isPinned && !todo.completed
-                        ? {
-                            backgroundColor: activeSurface.subtleBg,
-                            borderColor: activeSurface.subtleBorder,
-                          }
-                        : undefined
-                    }
-                    className={`px-3.5 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2.5 group ${
-                      isPinned && !todo.completed
-                        ? ""
-                        : "border-transparent hover:bg-current/[0.06]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleTodoCompleted(todo.id)}
-                      className="flex items-center gap-3 text-left flex-1 min-w-0 cursor-pointer"
-                    >
-                      <span
-                        style={
-                          todo.completed
-                            ? {
-                                backgroundColor: activeSurface.accentHex,
-                                borderColor: activeSurface.accentHex,
-                                color: "#ffffff",
-                              }
-                            : undefined
-                        }
-                        className="w-4 h-4 rounded-full border border-current/45 flex items-center justify-center shrink-0 transition-all"
-                      >
-                        {todo.completed && (
-                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                        )}
-                      </span>
-                      <span
-                        className={`text-[13.5px] font-medium truncate transition-all ${
-                          todo.completed ? "line-through opacity-45" : ""
-                        }`}
-                      >
-                        {todo.text}
-                      </span>
-                    </button>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {showEstPomodoros && (
-                        <button
-                          type="button"
-                          onClick={() => handlePinTodo(todo.id)}
-                          title="Pin as active focus task"
-                          style={
-                            isPinned && !todo.completed
-                              ? {
-                                  color: activeSurface.accentHex,
-                                  backgroundColor: activeSurface.subtleBg,
-                                }
-                              : { backgroundColor: activeSurface.subtleBg }
-                          }
-                          className="px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums opacity-85 hover:opacity-100 cursor-pointer flex items-center gap-1"
-                        >
-                          <Target className="w-2.5 h-2.5" />
-                          <span>
-                            {todo.completedPomodoros}/{todo.estPomodoros}
-                          </span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => deleteTodo(todo.id)}
-                        aria-label="Delete task"
-                        className="opacity-65 sm:opacity-0 sm:group-hover:opacity-80 hover:!opacity-100 cursor-pointer p-1 transition-opacity"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+        {/* MEMOIZED HIGH-SPEED FOCUS TASKS CARD */}
+        <FocusTasksCard
+          todos={todos}
+          activeTaskId={activeTaskObj?.id ?? null}
+          taskSyncState={taskSyncState}
+          showEstPomodoros={showEstPomodoros}
+          surface={taskSurface}
+          onAddTodo={handleAddTodo}
+          onToggleTodo={toggleTodoCompleted}
+          onPinTodo={handlePinTodo}
+          onDeleteTodo={deleteTodo}
+          onClearCompleted={handleClearCompletedTodos}
+          onImportClick={handleOpenTxtImport}
+        />
       </div>
-
       {/* LOWER-RIGHT FLOATING VISIBILITY & SETTINGS DOCK */}
 
       <div
@@ -3866,7 +4221,7 @@ export default function PomodoroClient() {
             onClick={() => setHideTimerCompletely(false)}
             style={activeSurface.pillStyle}
             title="Show Timer & Tasks (H / Esc)"
-            className="h-11 px-4 rounded-2xl flex items-center gap-2 text-[12px] font-bold hover:brightness-110 cursor-pointer transition-all"
+            className="pomo-liquid-pill relative overflow-hidden h-11 px-4 rounded-2xl flex items-center gap-2 text-[12px] font-bold hover:brightness-110 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
           >
             <Eye className="w-4 h-4" />
             <span>Show Timer</span>
@@ -3894,7 +4249,7 @@ export default function PomodoroClient() {
                   : "Fade Timer When Page Is Idle"
               }
               aria-pressed={idleDisplayMode === "fade"}
-              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+              className="pomo-liquid-pill relative overflow-hidden h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
             >
               <Sun className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Fade Idle</span>
@@ -3921,7 +4276,7 @@ export default function PomodoroClient() {
                   : "Hide Timer When Idle & Reappear When Active"
               }
               aria-pressed={idleDisplayMode === "hide"}
-              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+              className="pomo-liquid-pill relative overflow-hidden h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
             >
               <EyeOff className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Hide Idle</span>
@@ -3932,7 +4287,7 @@ export default function PomodoroClient() {
               onClick={() => setHideTimerCompletely(true)}
               style={activeSurface.pillStyle}
               title="Hide Timer Completely — Show Wallpaper Only (H)"
-              className="h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-all"
+              className="pomo-liquid-pill relative overflow-hidden h-11 px-3 rounded-2xl flex items-center gap-1.5 text-[11.5px] font-bold hover:brightness-110 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
             >
               <Monitor className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Wallpaper</span>
@@ -3945,12 +4300,189 @@ export default function PomodoroClient() {
           onClick={() => setSettingsOpen(true)}
           style={activeSurface.pillStyle}
           title="Open Sanctuary Settings (S)"
-          className="w-11 h-11 rounded-2xl flex items-center justify-center hover:brightness-110 cursor-pointer transition-all"
+          className="pomo-liquid-pill relative overflow-hidden w-11 h-11 rounded-2xl flex items-center justify-center hover:brightness-110 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
         >
           <Settings className="w-5 h-5" />
         </button>
       </div>
 
+      {/* CUSTOM TIMER MODAL (CLICK TIMER DIGITS TO OPEN) */}
+      {customTimerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Custom Timer Duration"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCustomTimerOpen(false);
+          }}
+          className="fixed inset-0 z-[70] bg-black/45 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150"
+        >
+          <div
+            style={{
+              backgroundColor: activeSurface.modalBg,
+              color: activeSurface.textColor,
+              backdropFilter: "blur(28px) saturate(165%)",
+              WebkitBackdropFilter: "blur(28px) saturate(165%)",
+              border: activeSurface.isDark
+                ? "1px solid rgba(255, 255, 255, 0.18)"
+                : "1px solid rgba(38, 28, 32, 0.15)",
+              boxShadow:
+                "0 26px 70px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22)",
+            }}
+            className="w-full max-w-[350px] rounded-[30px] p-5 space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span
+                  style={{ color: activeSurface.accentHex }}
+                  className="text-[10px] font-extrabold uppercase tracking-[0.2em] block"
+                >
+                  Custom Timer
+                </span>
+                <h3 className="text-[16px] font-bold mt-0.5">
+                  Set{" "}
+                  {mode === "focus"
+                    ? "Focus"
+                    : mode === "shortBreak"
+                      ? "Short Break"
+                      : "Long Break"}{" "}
+                  Duration
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCustomTimerOpen(false)}
+                aria-label="Close custom timer"
+                className="w-8 h-8 rounded-full bg-current/5 hover:bg-current/10 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {QUICK_CUSTOM_MINUTES.map((mins) => {
+                const isSelected =
+                  Number(customMinsInput) === mins &&
+                  Number(customSecsInput) === 0;
+                return (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => applyCustomTimerDuration(mins, 0, false)}
+                    style={
+                      isSelected
+                        ? {
+                            backgroundColor: activeSurface.accentHex,
+                            borderColor: activeSurface.accentHex,
+                            color: "#ffffff",
+                          }
+                        : {
+                            backgroundColor: activeSurface.subtleBg,
+                            borderColor: activeSurface.subtleBorder,
+                          }
+                    }
+                    className="py-1.5 rounded-xl border text-[12px] font-bold tabular-nums hover:brightness-110 cursor-pointer transition-[background-color,filter]"
+                  >
+                    {mins}m
+                  </button>
+                );
+              })}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                applyCustomTimerDuration(
+                  Number(customMinsInput),
+                  Number(customSecsInput),
+                  false,
+                );
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-2 gap-2.5">
+                <label
+                  style={{
+                    backgroundColor: activeSurface.inputBoxBg,
+                    borderColor: activeSurface.inputBoxBorder,
+                  }}
+                  className="flex flex-col px-3.5 py-2 rounded-2xl border"
+                >
+                  <span
+                    style={{ color: activeSurface.mutedColor }}
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                  >
+                    Minutes (0–360)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={360}
+                    autoFocus
+                    inputMode="numeric"
+                    value={customMinsInput}
+                    onChange={(e) => setCustomMinsInput(e.target.value)}
+                    className="bg-transparent border-0 outline-none text-[20px] font-bold tabular-nums mt-0.5 w-full"
+                    style={{ color: activeSurface.textColor }}
+                  />
+                </label>
+                <label
+                  style={{
+                    backgroundColor: activeSurface.inputBoxBg,
+                    borderColor: activeSurface.inputBoxBorder,
+                  }}
+                  className="flex flex-col px-3.5 py-2 rounded-2xl border"
+                >
+                  <span
+                    style={{ color: activeSurface.mutedColor }}
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                  >
+                    Seconds (0–59)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    inputMode="numeric"
+                    value={customSecsInput}
+                    onChange={(e) => setCustomSecsInput(e.target.value)}
+                    className="bg-transparent border-0 outline-none text-[20px] font-bold tabular-nums mt-0.5 w-full"
+                    style={{ color: activeSurface.textColor }}
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="submit"
+                  style={{
+                    backgroundColor: activeSurface.subtleBg,
+                    borderColor: activeSurface.subtleBorder,
+                  }}
+                  className="py-2.5 rounded-xl border text-[12.5px] font-bold hover:brightness-110 cursor-pointer transition-[filter]"
+                >
+                  Set Timer
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCustomTimerDuration(
+                      Number(customMinsInput),
+                      Number(customSecsInput),
+                      true,
+                    )
+                  }
+                  style={{
+                    backgroundColor: activeSurface.accentHex,
+                    color: "#ffffff",
+                  }}
+                  className="py-2.5 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm hover:brightness-105 cursor-pointer transition-[filter]"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Set &amp; Start</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       {/* SETTINGS MODAL */}
 
       {settingsOpen && (
@@ -4091,7 +4623,7 @@ export default function PomodoroClient() {
 
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(false)}
+                  onClick={closeSettings}
                   aria-label="Close settings"
                   className="w-8 h-8 rounded-full bg-current/5 hover:bg-current/10 flex items-center justify-center cursor-pointer shrink-0"
                 >
@@ -4170,8 +4702,8 @@ export default function PomodoroClient() {
                           label: "Focus Session Duration",
                           desc: "Minutes per primary Pomodoro focus block",
                           val: focusMins,
-                          min: 5,
-                          max: 180,
+                          min: 1,
+                          max: 360,
                           step: 5,
                           onChange: (v: number) => {
                             setActivePresetId("custom");
@@ -4202,8 +4734,8 @@ export default function PomodoroClient() {
                           label: "Long Break Duration",
                           desc: "Extended recharge after completing a cycle",
                           val: longBreakMins,
-                          min: 5,
-                          max: 90,
+                          min: 1,
+                          max: 120,
                           step: 5,
                           onChange: (v: number) => {
                             setActivePresetId("custom");
@@ -4257,9 +4789,23 @@ export default function PomodoroClient() {
                             >
                               <Minus className="w-3.5 h-3.5" />
                             </button>
-                            <span className="w-10 text-center font-bold tabular-nums">
-                              {row.val}
-                            </span>
+                            <input
+                              type="number"
+                              min={row.min}
+                              max={row.max}
+                              aria-label={row.label}
+                              value={row.val}
+                              onChange={(e) => {
+                                const parsed = Number(e.target.value);
+                                if (Number.isFinite(parsed) && parsed >= row.min) {
+                                  row.onChange(
+                                    Math.min(row.max, Math.floor(parsed)),
+                                  );
+                                }
+                              }}
+                              className="w-12 bg-transparent border-0 outline-none text-center font-bold tabular-nums"
+                              style={{ color: activeSurface.textColor }}
+                            />
                             <button
                               type="button"
                               onClick={() =>
