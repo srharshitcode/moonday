@@ -16,7 +16,7 @@
     "@vercel/speed-insights": "^2.1.0",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.65.0",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-hook-form": "^7.91.0",
@@ -33,9 +33,25 @@
     "@types/web-push": "^3.6.4",
     "babel-plugin-react-compiler": "^1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.4.6",
     "postcss": "^8.5.32",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "serialize-javascript": "^7.1.7",
+    "semver": "^6.3.2",
+    "@ducanh2912/next-pwa": {
+      "semver": "^7.8.6"
+    },
+    "sharp": {
+      "semver": "^7.8.6"
+    },
+    "is-bun-module": {
+      "semver": "^7.8.6"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "semver": "^7.8.6"
+    }
   }
 }
