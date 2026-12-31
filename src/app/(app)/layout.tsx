@@ -59,7 +59,6 @@ export default async function AppLayout({
         <AppNavigationShell
           userName={displayName}
           gentleReminderText={initialReminder}
-          isAdmin={isAdmin}
         >
           {children}
         </AppNavigationShell>
