@@ -1,10 +1,17 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import {
+  DEVICE_ID_COOKIE,
+  type ClientDeviceMeta,
+  parseDeviceInfoFromHeaders,
+  resolveDeviceId,
+} from "@/utils/deviceInfo";
+import { resolveAccurateIpAndGeo } from "@/utils/serverGeo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type SyncState = "open" | "sync" | "input" | "focus" | "close";
+type SyncState = "login" | "open" | "sync" | "input" | "focus" | "close";
 
 interface SessionSyncPayload {
   state?: SyncState;
@@ -14,6 +21,8 @@ interface SessionSyncPayload {
   prevRoute?: string | null;
   prevElapsed?: number;
   detail?: string;
+  authMethod?: string;
+  deviceMeta?: ClientDeviceMeta | null;
 }
 
 const VIEW_LABELS: Record<string, string> = {
@@ -34,6 +43,7 @@ const VIEW_LABELS: Record<string, string> = {
   "/self-care": "Self-Care",
   "/reminders": "Reminders",
   "/settings": "Settings",
+  "/admin": "Admin Panel",
 };
 
 function normalizeRoute(rawRoute?: string | null): string {
@@ -89,6 +99,12 @@ function parsePageTimes(raw: unknown): Record<string, number> {
   return result;
 }
 
+function sanitizeShortText(value: unknown, maxLen = 64): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.slice(0, maxLen) : null;
+}
+
 export async function POST(request: Request) {
   try {
     const supabase = await createClient();
@@ -103,8 +119,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Read raw text so both fetch() JSON and navigator.sendBeacon() parse reliably
-    
     const rawBody = await request.text();
     if (!rawBody) {
       return NextResponse.json(
@@ -124,6 +138,7 @@ export async function POST(request: Request) {
     }
 
     const validStates: SyncState[] = [
+      "login",
       "open",
       "sync",
       "input",
@@ -138,117 +153,344 @@ export async function POST(request: Request) {
     const pageName = resolveViewName(pagePath, body.view);
     const safeDelta = clampSeconds(body.elapsed);
     const nowIso = new Date().toISOString();
+    const detailText = sanitizeDetail(
+      body.detail,
+      state === "login"
+        ? "sign_in"
+        : state === "open"
+          ? "page_visit"
+          : state === "close"
+            ? "page_leave"
+            : "active_heartbeat",
+    );
 
-    const { data: existing } = await supabase
-      .from("user_activity_summary")
-      .select(
-        "last_page_path, last_visited_at, current_page_seconds, total_visits, page_times_seconds",
-      )
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const deviceInfo = parseDeviceInfoFromHeaders(
+      request.headers,
+      body.deviceMeta,
+    );
+    const geo = await resolveAccurateIpAndGeo(request.headers);
+    const { deviceId, shouldSetCookie } = resolveDeviceId(
+      request.headers,
+      body.deviceMeta?.deviceId,
+    );
 
-    const pageTimes = parsePageTimes(existing?.page_times_seconds);
-    const prevVisits = existing?.total_visits ?? 0;
-    const isSamePage = existing?.last_page_path === pagePath;
-    const prevCurrentSecs = isSamePage
-      ? (existing?.current_page_seconds ?? 0)
-      : 0;
+    if (state !== "login") {
+      const { data: existing } = await supabase
+        .from("user_activity_summary")
+        .select(
+          "last_page_path, last_visited_at, current_page_seconds, total_visits, page_times_seconds",
+        )
+        .eq("user_id", user.id)
+        .maybeSingle();
 
-    let record: {
-      user_id: string;
-      last_page_name: string;
-      last_page_path: string;
-      is_connected: boolean;
-      last_visited_at: string;
-      last_activity_at: string;
-      last_disconnected_at: string | null;
-      current_page_seconds: number;
-      page_times_seconds: Record<string, number>;
-      total_visits: number;
-      last_action: string;
-    };
+      const pageTimes = parsePageTimes(existing?.page_times_seconds);
+      const prevVisits = existing?.total_visits ?? 0;
+      const isSamePage = existing?.last_page_path === pagePath;
+      const prevCurrentSecs = isSamePage
+        ? (existing?.current_page_seconds ?? 0)
+        : 0;
 
-    if (state === "open") {
+      let record: {
+        user_id: string;
+        last_page_name: string;
+        last_page_path: string;
+        is_connected: boolean;
+        last_visited_at: string;
+        last_activity_at: string;
+        last_disconnected_at: string | null;
+        current_page_seconds: number;
+        page_times_seconds: Record<string, number>;
+        total_visits: number;
+        last_action: string;
+      };
 
-      // Credit final seconds spent on the previous page before switching
+      if (state === "open") {
+        if (body.prevRoute) {
+          const prevPath = normalizeRoute(body.prevRoute);
+          const prevDelta = clampSeconds(body.prevElapsed);
+          if (prevPath !== pagePath && prevDelta > 0) {
+            const prevName = resolveViewName(prevPath);
+            pageTimes[prevName] = (pageTimes[prevName] ?? 0) + prevDelta;
+          }
+        }
 
-      if (body.prevRoute) {
-        const prevPath = normalizeRoute(body.prevRoute);
-        const prevDelta = clampSeconds(body.prevElapsed);
-        if (prevPath !== pagePath && prevDelta > 0) {
-          const prevName = resolveViewName(prevPath);
-          pageTimes[prevName] = (pageTimes[prevName] ?? 0) + prevDelta;
+        if (pageTimes[pageName] === undefined) {
+          pageTimes[pageName] = 0;
+        }
+
+        record = {
+          user_id: user.id,
+          last_page_name: pageName,
+          last_page_path: pagePath,
+          is_connected: true,
+          last_visited_at: nowIso,
+          last_activity_at: nowIso,
+          last_disconnected_at: null,
+          current_page_seconds: 0,
+          page_times_seconds: pageTimes,
+          total_visits: prevVisits + 1,
+          last_action: detailText,
+        };
+      } else if (state === "close") {
+        pageTimes[pageName] = (pageTimes[pageName] ?? 0) + safeDelta;
+
+        record = {
+          user_id: user.id,
+          last_page_name: pageName,
+          last_page_path: pagePath,
+          is_connected: false,
+          last_visited_at: existing?.last_visited_at ?? nowIso,
+          last_activity_at: nowIso,
+          last_disconnected_at: nowIso,
+          current_page_seconds: prevCurrentSecs + safeDelta,
+          page_times_seconds: pageTimes,
+          total_visits: Math.max(1, prevVisits),
+          last_action: detailText,
+        };
+      } else {
+        pageTimes[pageName] = (pageTimes[pageName] ?? 0) + safeDelta;
+
+        record = {
+          user_id: user.id,
+          last_page_name: pageName,
+          last_page_path: pagePath,
+          is_connected: true,
+          last_visited_at: existing?.last_visited_at ?? nowIso,
+          last_activity_at: nowIso,
+          last_disconnected_at: null,
+          current_page_seconds: prevCurrentSecs + safeDelta,
+          page_times_seconds: pageTimes,
+          total_visits: Math.max(1, prevVisits),
+          last_action: detailText,
+        };
+      }
+
+      const { error } = await supabase
+        .from("user_activity_summary")
+        .upsert(record, { onConflict: "user_id" });
+
+      if (error) {
+        return NextResponse.json(
+          { ok: false, error: error.message },
+          { status: 500 },
+        );
+      }
+    }
+
+    let revoked = false;
+    try {
+      const existingQuery = await supabase
+        .from("login_device_sessions")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("device_id", deviceId)
+        .maybeSingle();
+
+      const existingDevice = existingQuery.data as Record<string, unknown> | null;
+      const isExplicitLogin = state === "login";
+      const isSignOut = state === "close" && detailText === "sign_out";
+      const isNewDevice = !existingDevice;
+
+      if (existingDevice?.revoked_at && !isExplicitLogin) {
+        revoked = true;
+      } else {
+        const hasGpsLock =
+          existingDevice?.geo_source === "browser_gps" &&
+          typeof existingDevice?.latitude === "number" &&
+          typeof existingDevice?.longitude === "number";
+
+        const nextLoginCount = existingDevice
+          ? isExplicitLogin
+            ? (Number(existingDevice.login_count) || 1) + 1
+            : Number(existingDevice.login_count) || 1
+          : 1;
+
+        const baseDeviceRecord = {
+          user_id: user.id,
+          device_id: deviceId,
+          device_name: deviceInfo.deviceName,
+          device_type: deviceInfo.deviceType,
+          browser: deviceInfo.browser,
+          browser_version: deviceInfo.browserVersion,
+          os: deviceInfo.os,
+          os_version: deviceInfo.osVersion,
+          ip_address: geo.ipAddress,
+          location: hasGpsLock
+            ? (existingDevice.location as string | null)
+            : geo.location || (existingDevice?.location as string | null) || null,
+          timezone:
+            sanitizeShortText(body.deviceMeta?.timezone, 64) ||
+            geo.timezone ||
+            (existingDevice?.timezone as string | null) ||
+            null,
+          language: sanitizeShortText(body.deviceMeta?.language, 32),
+          screen_resolution: sanitizeShortText(
+            body.deviceMeta?.screenResolution,
+            32,
+          ),
+          viewport: sanitizeShortText(body.deviceMeta?.viewport, 32),
+          platform: sanitizeShortText(body.deviceMeta?.platform, 48),
+          is_pwa: Boolean(body.deviceMeta?.isPwa),
+          user_agent: deviceInfo.userAgent,
+          current_page_name: pageName,
+          current_page_path: pagePath,
+          is_active: state !== "close",
+          last_event: isExplicitLogin
+            ? detailText
+            : isSignOut
+              ? "sign_out"
+              : state === "close"
+                ? "tab_hidden"
+                : "session_active",
+          login_count: nextLoginCount,
+          first_login_at:
+            (existingDevice?.first_login_at as string | undefined) ?? nowIso,
+          last_login_at:
+            isExplicitLogin || isNewDevice
+              ? nowIso
+              : ((existingDevice?.last_login_at as string | undefined) ?? nowIso),
+          last_seen_at: nowIso,
+          last_signed_out_at: isSignOut
+            ? nowIso
+            : isExplicitLogin
+              ? null
+              : ((existingDevice?.last_signed_out_at as string | null) ?? null),
+          revoked_at: isExplicitLogin
+            ? null
+            : ((existingDevice?.revoked_at as string | null) ?? null),
+        };
+
+        const extendedDeviceRecord = {
+          ...baseDeviceRecord,
+          raw_ip: geo.rawIp,
+          ip_version: geo.ipVersion,
+          city: hasGpsLock
+            ? (existingDevice.city as string | null)
+            : geo.city || (existingDevice?.city as string | null) || null,
+          region: hasGpsLock
+            ? (existingDevice.region as string | null)
+            : geo.region || (existingDevice?.region as string | null) || null,
+          country: hasGpsLock
+            ? (existingDevice.country as string | null)
+            : geo.country || (existingDevice?.country as string | null) || null,
+          country_code: hasGpsLock
+            ? (existingDevice.country_code as string | null)
+            : geo.countryCode ||
+              (existingDevice?.country_code as string | null) ||
+              null,
+          postal: hasGpsLock
+            ? (existingDevice.postal as string | null)
+            : geo.postal || (existingDevice?.postal as string | null) || null,
+          isp: geo.isp || (existingDevice?.isp as string | null) || null,
+          asn: geo.asn || (existingDevice?.asn as string | null) || null,
+          latitude: hasGpsLock
+            ? (existingDevice.latitude as number)
+            : geo.latitude ?? (existingDevice?.latitude as number | null) ?? null,
+          longitude: hasGpsLock
+            ? (existingDevice.longitude as number)
+            : geo.longitude ?? (existingDevice?.longitude as number | null) ?? null,
+          accuracy_m: hasGpsLock
+            ? (existingDevice.accuracy_m as number | null)
+            : null,
+          geo_source: hasGpsLock ? "browser_gps" : geo.geoSource,
+        };
+
+        const upsertRes = await supabase
+          .from("login_device_sessions")
+          .upsert(extendedDeviceRecord, { onConflict: "user_id,device_id" });
+
+        if (upsertRes.error?.code === "42703") {
+          await supabase
+            .from("login_device_sessions")
+            .upsert(baseDeviceRecord, { onConflict: "user_id,device_id" });
+        }
+
+        if (isExplicitLogin || isNewDevice || isSignOut) {
+          const eventType = isExplicitLogin
+            ? isNewDevice
+              ? "new_device_sign_in"
+              : "sign_in"
+            : isSignOut
+              ? "sign_out"
+              : "new_device_detected";
+
+          const baseEvent = {
+            user_id: user.id,
+            device_id: deviceId,
+            event_type: eventType,
+            auth_method:
+              sanitizeShortText(body.authMethod, 32) ||
+              (isExplicitLogin ? detailText : "session"),
+            device_name: deviceInfo.deviceName,
+            device_type: deviceInfo.deviceType,
+            browser: deviceInfo.browserVersion
+              ? `${deviceInfo.browser} ${deviceInfo.browserVersion}`
+              : deviceInfo.browser,
+            os: deviceInfo.osVersion
+              ? `${deviceInfo.os} ${deviceInfo.osVersion}`
+              : deviceInfo.os,
+            ip_address: geo.ipAddress,
+            location: geo.location,
+            timezone:
+              sanitizeShortText(body.deviceMeta?.timezone, 64) || geo.timezone,
+            screen_resolution: sanitizeShortText(
+              body.deviceMeta?.screenResolution,
+              32,
+            ),
+            is_pwa: Boolean(body.deviceMeta?.isPwa),
+            user_agent: deviceInfo.userAgent,
+            route: pagePath,
+            details: {
+              detail: detailText,
+              page_name: pageName,
+              language: sanitizeShortText(body.deviceMeta?.language, 32),
+              is_localhost: geo.isLocalhostOrPrivate,
+            },
+          };
+
+          const evRes = await supabase.from("login_activity_events").insert({
+            ...baseEvent,
+            raw_ip: geo.rawIp,
+            ip_version: geo.ipVersion,
+            city: geo.city,
+            region: geo.region,
+            country: geo.country,
+            country_code: geo.countryCode,
+            postal: geo.postal,
+            isp: geo.isp,
+            asn: geo.asn,
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            geo_source: geo.geoSource,
+          });
+
+          if (evRes.error?.code === "42703") {
+            await supabase.from("login_activity_events").insert(baseEvent);
+          }
         }
       }
-
-      if (pageTimes[pageName] === undefined) {
-        pageTimes[pageName] = 0;
-      }
-
-      record = {
-        user_id: user.id,
-        last_page_name: pageName,
-        last_page_path: pagePath,
-        is_connected: true,
-        last_visited_at: nowIso,
-        last_activity_at: nowIso,
-        last_disconnected_at: null,
-        current_page_seconds: 0,
-        page_times_seconds: pageTimes,
-        total_visits: prevVisits + 1,
-        last_action: sanitizeDetail(body.detail, "page_visit"),
-      };
-
-    } 
-    else if (state === "close") {
-      pageTimes[pageName] = (pageTimes[pageName] ?? 0) + safeDelta;
-
-      record = {
-        user_id: user.id,
-        last_page_name: pageName,
-        last_page_path: pagePath,
-        is_connected: false,
-        last_visited_at: existing?.last_visited_at ?? nowIso,
-        last_activity_at: nowIso,
-        last_disconnected_at: nowIso,
-        current_page_seconds: prevCurrentSecs + safeDelta,
-        page_times_seconds: pageTimes,
-        total_visits: Math.max(1, prevVisits),
-        last_action: sanitizeDetail(body.detail, "page_leave"),
-      };
-    } else {
-
-      // sync | input | focus
-      
-      pageTimes[pageName] = (pageTimes[pageName] ?? 0) + safeDelta;
-
-      record = {
-        user_id: user.id,
-        last_page_name: pageName,
-        last_page_path: pagePath,
-        is_connected: true,
-        last_visited_at: existing?.last_visited_at ?? nowIso,
-        last_activity_at: nowIso,
-        last_disconnected_at: null,
-        current_page_seconds: prevCurrentSecs + safeDelta,
-        page_times_seconds: pageTimes,
-        total_visits: Math.max(1, prevVisits),
-        last_action: sanitizeDetail(body.detail, "active_heartbeat"),
-      };
+    } catch {
     }
 
-    const { error } = await supabase
-      .from("user_activity_summary")
-      .upsert(record, { onConflict: "user_id" });
-
-    if (error) {
-      return NextResponse.json(
-        { ok: false, error: error.message },
-        { status: 500 },
-      );
+    const response = NextResponse.json({
+      ok: true,
+      deviceId,
+      revoked,
+      ip: geo.ipAddress,
+      location: geo.location,
+      isp: geo.isp,
+      geoSource: geo.geoSource,
+    });
+    if (shouldSetCookie) {
+      response.cookies.set(DEVICE_ID_COOKIE, deviceId, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+      });
     }
-
-    return NextResponse.json({ ok: true });
+    return response;
   } catch {
     return NextResponse.json(
       { ok: false, error: "Session sync failed" },

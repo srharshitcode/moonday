@@ -9,6 +9,7 @@ export async function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/push") ||
     pathname.startsWith("/api/session-sync") ||
+    pathname.startsWith("/_vercel/") ||
     pathname.startsWith("/moonday-sw.js") ||
     pathname.startsWith("/sw.js")
   ) {
@@ -120,6 +121,6 @@ export const config = {
      * - moonday-sw.js, sw.js, workbox-*.js (Service Workers)
      * - api/push, api/session-sync (Background push & session sync endpoints)
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest\\.json|moonday-sw\\.js|sw\\.js|api/push|api/session-sync|workbox-.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|_vercel/|favicon.ico|manifest\\.json|moonday-sw\\.js|sw\\.js|api/push|api/session-sync|workbox-.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

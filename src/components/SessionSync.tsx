@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
-import { usePathname } from "next/navigation";
+import { useEffect, useRef, useCallback, useMemo } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { createClient } from "@/utils/supabase/client";
+import { collectClientDeviceMeta } from "@/utils/deviceInfo";
 
 type SyncState = "open" | "sync" | "input" | "focus" | "close";
 
 const ENDPOINT = "/api/session-sync";
-const SYNC_INTERVAL_MS = 20_000;
-const INPUT_THROTTLE_MS = 8_000;
+const SYNC_INTERVAL_MS = 10_000;
+const INPUT_THROTTLE_MS = 2_500;
 
 const VIEW_LABELS: Record<string, string> = {
   "/": "Dashboard",
@@ -27,6 +29,7 @@ const VIEW_LABELS: Record<string, string> = {
   "/self-care": "Self-Care",
   "/reminders": "Reminders",
   "/settings": "Settings",
+  "/admin": "Admin Panel",
 };
 
 function normalizeRoute(rawPath: string | null): string {
@@ -71,6 +74,8 @@ function describeElement(target: EventTarget | null): string {
 
 export default function SessionSync() {
   const rawPathname = usePathname();
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
   const normalizedRoute = normalizeRoute(rawPathname);
 
   const activeRouteRef = useRef<string | null>(null);
@@ -81,6 +86,31 @@ export default function SessionSync() {
     ts: 0,
   });
   const closeSentRef = useRef<boolean>(false);
+  const pulseChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const channel = supabase.channel("moonday-admin-pulse", {
+      config: { broadcast: { self: false } },
+    });
+    channel.subscribe();
+    pulseChannelRef.current = channel;
+    return () => {
+      pulseChannelRef.current = null;
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase]);
+
+  const emitAdminPulse = useCallback((kind: string) => {
+    const ch = pulseChannelRef.current;
+    if (!ch) return;
+    ch.send({
+      type: "broadcast",
+      event: "pulse",
+      payload: { kind, ts: Date.now() },
+    }).catch(() => {});
+  }, []);
 
   const consumeElapsed = useCallback((): number => {
     if (lastFlushAtRef.current === null) return 0;
@@ -112,6 +142,7 @@ export default function SessionSync() {
       const body = JSON.stringify({
         ...payload,
         view: getViewLabel(payload.route),
+        deviceMeta: collectClientDeviceMeta(),
       });
 
       if (useBeacon && typeof navigator.sendBeacon === "function") {
@@ -124,9 +155,23 @@ export default function SessionSync() {
         headers: { "Content-Type": "application/json" },
         body,
         keepalive: useBeacon || payload.state === "close",
-      }).catch(() => {});
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          try {
+            const data = (await res.json()) as { revoked?: boolean };
+            if (data?.revoked) {
+              await supabase.auth.signOut();
+              router.replace("/login");
+              router.refresh();
+              return;
+            }
+            emitAdminPulse(payload.state);
+          } catch {}
+        })
+        .catch(() => {});
     },
-    [],
+    [supabase, router, emitAdminPulse],
   );
 
   // 1. Atomic route entry & previous-route flush
@@ -266,11 +311,23 @@ export default function SessionSync() {
     };
     const onSubmit = () => pushInputSync("form_submit");
     const onChange = () => pushInputSync("input_change");
+    const onOnline = () => {
+      const currentRoute = activeRouteRef.current;
+      if (!currentRoute) return;
+      lastFlushAtRef.current = Date.now();
+      postSync({
+        state: "focus",
+        route: currentRoute,
+        elapsed: 0,
+        detail: "back_online",
+      });
+    };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handlePageUnload);
     window.addEventListener("beforeunload", handlePageUnload);
     window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("online", onOnline);
     window.addEventListener("click", onClick, { capture: true, passive: true });
     window.addEventListener("keydown", onKeyDown, {
       capture: true,
@@ -291,6 +348,7 @@ export default function SessionSync() {
       window.removeEventListener("pagehide", handlePageUnload);
       window.removeEventListener("beforeunload", handlePageUnload);
       window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("online", onOnline);
       window.removeEventListener("click", onClick, { capture: true });
       window.removeEventListener("keydown", onKeyDown, { capture: true });
       window.removeEventListener("submit", onSubmit, { capture: true });

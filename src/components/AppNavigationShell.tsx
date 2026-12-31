@@ -28,7 +28,9 @@ import {
   X,
   ChevronRight,
   Timer,
+  ShieldCheck,
 } from "lucide-react";
+import { collectClientDeviceMeta } from "@/utils/deviceInfo";
 
 interface DesktopNavItem {
   id: string;
@@ -259,10 +261,12 @@ const PRIMARY_MOBILE_IDS = ["dashboard", "calendar", "log", "journal"];
 export default function AppNavigationShell({
   userName = "there",
   gentleReminderText,
+  isAdmin = false,
   children,
 }: {
   userName?: string;
   gentleReminderText?: string;
+  isAdmin?: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -416,6 +420,7 @@ export default function AppNavigationShell({
           route: pathname || "/",
           elapsed: 0,
           detail: "sign_out",
+          deviceMeta: collectClientDeviceMeta(),
         }),
         keepalive: true,
       }).catch(() => {});
@@ -434,6 +439,9 @@ export default function AppNavigationShell({
     if (clickedId) return clickedId;
     if (!pathname || pathname === "/" || pathname === "/dashboard") {
       return "dashboard";
+    }
+    if (isAdmin && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+      return "admin";
     }
 
     const allItems: DesktopNavItem[] = DESKTOP_NAV_GROUPS.flatMap(
@@ -458,7 +466,7 @@ export default function AppNavigationShell({
     if (prefixMatch) return prefixMatch.id;
 
     return "dashboard";
-  }, [pathname, clickedId]);
+  }, [pathname, clickedId, isAdmin]);
 
   const isSecondaryMobileRouteActive =
     !PRIMARY_MOBILE_IDS.includes(activeNavId);
@@ -527,6 +535,40 @@ export default function AppNavigationShell({
                 </ul>
               </div>
             ))}
+            {isAdmin && (
+              <div>
+                <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#a55f78]">
+                  Administration
+                </div>
+                <ul className="space-y-1">
+                  <li>
+                    <Link
+                      href="/admin"
+                      onClick={() => setClickedId("admin")}
+                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-bold transition-all border ${
+                        activeNavId === "admin"
+                          ? "bg-[#fff0f3] text-[#a55f78] border-[#f4c2c2]/80 shadow-2xs"
+                          : "text-[#66545f] border-transparent hover:bg-[#fcf9fa] hover:text-ink"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <ShieldCheck
+                          className={`w-4 h-4 ${
+                            activeNavId === "admin"
+                              ? "text-[#a55f78]"
+                              : "text-[#826f79]"
+                          }`}
+                        />
+                        <span>Admin Panel</span>
+                      </span>
+                      <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2]/80">
+                        Live
+                      </span>
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+            )}
           </nav>
         </div>
 
@@ -717,6 +759,34 @@ export default function AppNavigationShell({
                 </div>
               ))}
             </div>
+
+            {isAdmin && (
+              <div className="mt-4">
+                <div className="px-1 mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#a55f78]">
+                  Administration
+                </div>
+                <Link
+                  href="/admin"
+                  onClick={() => {
+                    setClickedId("admin");
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-[12px] font-bold border transition-all ${
+                    activeNavId === "admin"
+                      ? "bg-[#fff0f3] text-[#a55f78] border-[#d990a8]"
+                      : "bg-[#fcf9fa] text-ink border-[#f4c2c2]/80 hover:bg-white"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[#a55f78]" />
+                    <span>Admin Panel</span>
+                  </span>
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2]">
+                    Live
+                  </span>
+                </Link>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 mt-3">
               <Link

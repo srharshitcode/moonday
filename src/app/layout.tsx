@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import TabTitleSync from "@/components/TabTitleSync";
 
@@ -62,6 +64,8 @@ export default function RootLayout({
       <body className="min-h-screen antialiased bg-background text-ink">
         <TabTitleSync />
         {children}
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );

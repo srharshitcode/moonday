@@ -89,6 +89,10 @@ import { buildSyncTimestamps } from "@/utils/offlineTimestamps";
 import { readInstantCache, writeInstantCache } from "@/utils/sanctuaryCache";
 import { appendUserFirstNameToTitle } from "@/utils/userTabTitle";
 import { useUserFirstName } from "@/components/TabTitleSync";
+import {
+  trackJournalActivity,
+  type TrackJournalEventInput,
+} from "@/utils/journalTelemetry";
 
 
 // ============================================================================
@@ -4337,6 +4341,16 @@ const RichTextEditor = ({
 export default function JournalPage() {
   const router = useRouter();
   const tabFirstName = useUserFirstName();
+  const editingSnapshotRef = useRef<{
+    id: string;
+    title: string;
+    entryDate: string;
+    createdAt: string | null;
+    wordCount: number;
+  } | null>(null);
+  const logJournalAction = useCallback((input: TrackJournalEventInput) => {
+    trackJournalActivity(input);
+  }, []);
   const [notes, setNotes] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -4798,7 +4812,7 @@ export default function JournalPage() {
     };
   }, [activeUserId, supabase, fetchJournalStats]);
   const toggleStarEntry = useCallback(
-    async (note: JournalEntry) => {
+    async (note: JournalEntry, actionSource = "card") => {
       if (!note?.id) return;
       const prevStarred = Boolean(note.is_starred);
       const nextStarred = !prevStarred;
@@ -4852,13 +4866,23 @@ export default function JournalPage() {
           return reverted;
         });
         console.error("Failed to sync starred journal:", error.message);
+        return;
       }
+
+      logJournalAction({
+        action: nextStarred ? "star" : "unstar",
+        journalId: String(note.id),
+        journalTitle: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        entryCreatedAt: note.created_at || note.updated_at || null,
+        actionSource,
+      });
     },
-    [supabase],
+    [supabase, logJournalAction],
   );
 
   const togglePinEntry = useCallback(
-    async (note: JournalEntry) => {
+    async (note: JournalEntry, actionSource = "card") => {
       if (!note?.id) return;
       const prevPinned = Boolean(note.is_pinned);
       const prevPinnedAt = note.pinned_at || null;
@@ -4922,9 +4946,19 @@ export default function JournalPage() {
           return reverted;
         });
         console.error("Failed to sync pinned journal:", error.message);
+        return;
       }
+
+      logJournalAction({
+        action: nextPinned ? "pin" : "unpin",
+        journalId: String(note.id),
+        journalTitle: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        entryCreatedAt: note.created_at || note.updated_at || null,
+        actionSource,
+      });
     },
-    [supabase],
+    [supabase, logJournalAction],
   );
 
   const applyStylePrefsToState = useCallback((prefs: JournalStylePrefs) => {
@@ -4994,13 +5028,17 @@ export default function JournalPage() {
     setCurrentCreatedAt(null);
     setCurrentUpdatedAt(null);
     draftCreatedAtRef.current = null;
+    editingSnapshotRef.current = null;
     applyStylePrefsToState(userDefaultPrefsRef.current);
     setOpenComposerPanels({ templates: false, context: false, tags: false });
     setEditorSyncKey((prev) => `reset-${(Number(prev.split("-").pop()) || 0) + 1}`);
   }, [applyStylePrefsToState]);
 
   const openReader = useCallback(
-    (note: JournalEntry, options?: { skipHistory?: boolean }) => {
+    (
+      note: JournalEntry,
+      options?: { skipHistory?: boolean; source?: string },
+    ) => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -5015,8 +5053,21 @@ export default function JournalPage() {
           "read",
         );
       }
+      logJournalAction({
+        action: "reader_open",
+        journalId: String(note.id),
+        journalTitle: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        entryCreatedAt: note.created_at || note.updated_at || null,
+        actionSource: options?.source || "reader",
+        metadata: {
+          word_count: stripHtmlToText(note.content || "")
+            .split(/\s+/)
+            .filter(Boolean).length,
+        },
+      });
     },
-    [syncBrowserHistory],
+    [syncBrowserHistory, logJournalAction],
   );
 
   const closeReader = useCallback(
@@ -5035,7 +5086,10 @@ export default function JournalPage() {
   );
 
   const openEditor = useCallback(
-    (note: JournalEntry, options?: { skipHistory?: boolean }) => {
+    (
+      note: JournalEntry,
+      options?: { skipHistory?: boolean; source?: string },
+    ) => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -5054,6 +5108,16 @@ export default function JournalPage() {
       setCurrentCreatedAt(initialCreated);
       setCurrentUpdatedAt(note.updated_at || null);
       draftCreatedAtRef.current = initialCreated;
+      const wordCount = stripHtmlToText(note.content || "")
+        .split(/\s+/)
+        .filter(Boolean).length;
+      editingSnapshotRef.current = {
+        id: String(note.id),
+        title: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        createdAt: initialCreated,
+        wordCount,
+      };
       setOpenComposerPanels({ templates: false, context: false, tags: false });
       setEditorSyncKey((prev) => `edit-${note.id}-${(Number(prev.split("-").pop()) || 0) + 1}`);
       setIsComposing(true);
@@ -5063,8 +5127,17 @@ export default function JournalPage() {
           "edit",
         );
       }
+      logJournalAction({
+        action: "edit_open",
+        journalId: String(note.id),
+        journalTitle: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        entryCreatedAt: initialCreated,
+        actionSource: options?.source || "editor",
+        metadata: { word_count: wordCount },
+      });
     },
-    [applyStylePrefsToState, syncBrowserHistory],
+    [applyStylePrefsToState, syncBrowserHistory, logJournalAction],
   );
 
   const isDefaultArchiveQuery =
@@ -5175,9 +5248,9 @@ export default function JournalPage() {
           );
           if (cachedMatch) {
             if (urlMode === "edit") {
-              openEditor(cachedMatch, { skipHistory: true });
+              openEditor(cachedMatch, { skipHistory: true, source: "url_deep_link" });
             } else {
-              openReader(cachedMatch, { skipHistory: true });
+              openReader(cachedMatch, { skipHistory: true, source: "url_deep_link" });
             }
           }
         }
@@ -5343,7 +5416,7 @@ export default function JournalPage() {
                 matchedPrefs.customFontName,
               );
               if (urlMode === "edit") {
-                openEditor(matched, { skipHistory: true });
+                openEditor(matched, { skipHistory: true, source: "url_deep_link" });
                 syncBrowserHistory(
                   {
                     id: matched.id,
@@ -5354,7 +5427,7 @@ export default function JournalPage() {
                   true,
                 );
               } else {
-                openReader(matched, { skipHistory: true });
+                openReader(matched, { skipHistory: true, source: "url_deep_link" });
                 syncBrowserHistory(
                   {
                     id: matched.id,
@@ -5468,13 +5541,13 @@ export default function JournalPage() {
         if (picked) {
           const prefs = extractStyleFromTags(picked.tags, DEFAULT_STYLE_PREFS);
           ensureGoogleFontsLoaded(prefs.fontFamilyId, prefs.customFontName);
-          openReader(picked);
+          openReader(picked, { source: "memory_lane" });
           return;
         }
       } catch {}
     }
     const fallback = notes[Math.floor(Math.random() * notes.length)];
-    if (fallback) openReader(fallback);
+    if (fallback) openReader(fallback, { source: "memory_lane" });
   }, [activeUserId, notes, openReader, overallTotalCount, supabase, totalCount]);
   useEffect(() => {
     let active = true;
@@ -5498,9 +5571,9 @@ export default function JournalPage() {
         );
         if (matched) {
           if (urlMode === "edit") {
-            openEditor(matched, { skipHistory: true });
+            openEditor(matched, { skipHistory: true, source: "browser_history" });
           } else {
-            openReader(matched, { skipHistory: true });
+            openReader(matched, { skipHistory: true, source: "browser_history" });
           }
           return;
         }
@@ -5765,6 +5838,12 @@ export default function JournalPage() {
     setIsSaving(true);
 
     try {
+      const wasEditingId = editingId;
+      const snapshot = editingSnapshotRef.current;
+      const savedEntryDate = entryDate;
+      const nextWordCount = stripHtmlToText(content)
+        .split(/\s+/)
+        .filter(Boolean).length;
       const payload = generatePayload(title, content, tags);
       const success = await saveEntry(payload, true);
 
@@ -5781,6 +5860,22 @@ export default function JournalPage() {
       }
 
       if (success) {
+        logJournalAction({
+          action: wasEditingId ? "edit_save" : "create_save",
+          journalId: wasEditingId ? String(wasEditingId) : null,
+          journalTitle: payload.title || "Untitled Reflection",
+          previousTitle: wasEditingId ? snapshot?.title ?? null : null,
+          entryDate: savedEntryDate,
+          entryCreatedAt: snapshot?.createdAt || payload.created_at || null,
+          actionSource: wasEditingId ? "editor_save" : "composer_save",
+          metadata: {
+            word_count: nextWordCount,
+            word_delta: snapshot ? nextWordCount - snapshot.wordCount : nextWordCount,
+            title_changed: Boolean(
+              snapshot && snapshot.title !== (payload.title || "Untitled Reflection"),
+            ),
+          },
+        });
         selectSoundscape("off");
         setIsComposing(false);
         setIsZenMode(false);
@@ -5819,7 +5914,10 @@ export default function JournalPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (id: string, actionSource = "card") => {
+    const targetNote =
+      notesRef.current.find((n) => String(n.id) === String(id)) ||
+      (readingNote && String(readingNote.id) === String(id) ? readingNote : null);
     if (!confirm("Are you sure you want to delete this journal entry?")) return;
     const { error } = await supabase
       .from("personal_notes")
@@ -5829,6 +5927,14 @@ export default function JournalPage() {
       alert("Error deleting note: " + error.message);
       return;
     }
+    logJournalAction({
+      action: "delete",
+      journalId: String(id),
+      journalTitle: targetNote?.title || "Untitled Reflection",
+      entryDate: targetNote?.entry_date || null,
+      entryCreatedAt: targetNote?.created_at || targetNote?.updated_at || null,
+      actionSource,
+    });
     setNotes((prev) => {
       const next = prev.filter((n) => n.id !== id);
       if (isDefaultArchiveQuery) {
@@ -5866,7 +5972,19 @@ export default function JournalPage() {
     syncBrowserHistory(null, null);
   };
 
-  const handleExportEntryMarkdown = (note: JournalEntry) => {
+  const handleExportEntryMarkdown = (
+    note: JournalEntry,
+    actionSource = "card",
+  ) => {
+    logJournalAction({
+      action: "download_md",
+      journalId: String(note.id),
+      journalTitle: note.title || "Untitled Reflection",
+      entryDate: note.entry_date,
+      entryCreatedAt: note.created_at || note.updated_at || null,
+      actionSource,
+      metadata: { format: "md" },
+    });
     const plain = stripHtmlToText(note.content);
     const visibleTags = (note.tags || []).filter(
       (t: string) => !isInternalTag(t),
@@ -5905,6 +6023,15 @@ export default function JournalPage() {
         }
       }
       if (allEntries.length === 0) return;
+      logJournalAction({
+        action: "export_anthology",
+        journalTitle:
+          formatType === "json"
+            ? "Journal Anthology (JSON)"
+            : "Complete Journal Book (.MD)",
+        actionSource: "toolbar",
+        metadata: { format: formatType, entry_count: allEntries.length },
+      });
       if (formatType === "json") {
         const blob = new Blob([JSON.stringify(allEntries, null, 2)], {
           type: "application/json",
@@ -5940,12 +6067,23 @@ export default function JournalPage() {
       setExportingAll(false);
     }
   };
-  const handleCopyEntry = async (note: JournalEntry) => {
+  const handleCopyEntry = async (
+    note: JournalEntry,
+    actionSource = "card",
+  ) => {
     const plain = `${note.title}\n(${note.entry_date})\n\n${stripHtmlToText(note.content)}`;
     try {
       await navigator.clipboard.writeText(plain);
       setCopiedId(note.id);
       setTimeout(() => setCopiedId(null), 2000);
+      logJournalAction({
+        action: "copy",
+        journalId: String(note.id),
+        journalTitle: note.title || "Untitled Reflection",
+        entryDate: note.entry_date,
+        entryCreatedAt: note.created_at || note.updated_at || null,
+        actionSource,
+      });
     } catch {}
   };
 
@@ -6275,10 +6413,10 @@ export default function JournalPage() {
       }
       if (e.key === "ArrowLeft" && prevReadingNote) {
         e.preventDefault();
-        openReader(prevReadingNote);
+        openReader(prevReadingNote, { source: "reader_nav" });
       } else if (e.key === "ArrowRight" && nextReadingNote) {
         e.preventDefault();
-        openReader(nextReadingNote);
+        openReader(nextReadingNote, { source: "reader_nav" });
       }
     };
     window.addEventListener("keydown", handleArrowNav);
@@ -7578,7 +7716,7 @@ export default function JournalPage() {
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <button
                           type="button"
-                          onClick={() => togglePinEntry(note)}
+                          onClick={() => togglePinEntry(note, "compact")}
                           title="Pin to top"
                           className="text-muted hover:text-[#a55f78] cursor-pointer shrink-0"
                         >
@@ -7590,7 +7728,7 @@ export default function JournalPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => toggleStarEntry(note)}
+                          onClick={() => toggleStarEntry(note, "compact")}
                           aria-label="Star entry"
                           className="text-muted hover:text-[#d990a8] cursor-pointer shrink-0"
                         >
@@ -7615,7 +7753,7 @@ export default function JournalPage() {
                               return;
                             }
                             e.preventDefault();
-                            openReader(note);
+                            openReader(note, { source: "compact_title" });
                           }}
                           className="text-[14px] font-bold text-ink hover:text-[#a55f78] truncate text-left cursor-pointer"
                         >
@@ -7649,7 +7787,7 @@ export default function JournalPage() {
                               return;
                             }
                             e.preventDefault();
-                            openReader(note);
+                            openReader(note, { source: "compact_read" });
                           }}
                           className="px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
                         >
@@ -7657,7 +7795,7 @@ export default function JournalPage() {
                         </a>
                         <button
                           type="button"
-                          onClick={() => openEditor(note)}
+                          onClick={() => openEditor(note, { source: "compact" })}
                           className="px-2.5 py-1 rounded-lg bg-[#fcf9fa] border border-line text-[11px] font-bold text-[#a55f78] cursor-pointer"
                         >
                           Edit
@@ -7709,7 +7847,7 @@ export default function JournalPage() {
                                     return;
                                   }
                                   e.preventDefault();
-                                  openReader(note);
+                                  openReader(note, { source: "card_title" });
                                 }}
                                 className="text-[16px] sm:text-[17px] font-extrabold text-ink hover:text-[#a55f78] tracking-tight truncate text-left cursor-pointer transition-colors"
                               >
@@ -7767,7 +7905,7 @@ export default function JournalPage() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => togglePinEntry(note)}
+                            onClick={() => togglePinEntry(note, "card")}
                             title={isPinned ? "Unpin entry" : "Pin to top"}
                             className="p-2 rounded-lg bg-[#fcf9fa] border border-line text-muted hover:text-[#a55f78] transition-colors cursor-pointer"
                           >
@@ -7779,7 +7917,7 @@ export default function JournalPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => toggleStarEntry(note)}
+                            onClick={() => toggleStarEntry(note, "card")}
                             title={
                               isStarred ? "Remove star" : "Star reflection"
                             }
@@ -7803,7 +7941,7 @@ export default function JournalPage() {
                                 return;
                               }
                               e.preventDefault();
-                              openReader(note);
+                              openReader(note, { source: "eye_icon" });
                             }}
                             title="Open in Sanctuary Reader"
                             className="p-2 rounded-lg bg-[#fcf9fa] border border-line text-muted hover:text-ink transition-colors cursor-pointer inline-flex items-center justify-center"
@@ -7812,7 +7950,7 @@ export default function JournalPage() {
                           </a>
                           <button
                             type="button"
-                            onClick={() => openEditor(note)}
+                            onClick={() => openEditor(note, { source: "card" })}
                             className="inline-flex items-center gap-1 text-[11.5px] text-ink hover:text-[#a55f78] hover:border-[#d990a8] font-bold bg-[#fcf9fa] px-2.5 py-1.5 rounded-lg border border-line transition-colors cursor-pointer"
                           >
                             <PenLine className="w-3.5 h-3.5" />
@@ -7820,7 +7958,7 @@ export default function JournalPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(note.id)}
+                            onClick={() => handleDelete(note.id, "card")}
                             aria-label="Delete entry"
                             className="text-red-400 hover:text-red-600 hover:bg-red-50 font-bold bg-[#fcf9fa] p-2 rounded-lg border border-line hover:border-red-200 flex items-center justify-center transition-colors cursor-pointer"
                           >
@@ -7845,12 +7983,25 @@ export default function JournalPage() {
                         <div className="flex items-center gap-3 mb-3">
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              const nextExpanded = !isExpanded;
                               setExpandedNoteIds((prev) => ({
                                 ...prev,
-                                [note.id]: !prev[note.id],
-                              }))
-                            }
+                                [note.id]: nextExpanded,
+                              }));
+                              logJournalAction({
+                                action: nextExpanded
+                                  ? "expand_inline"
+                                  : "collapse_inline",
+                                journalId: String(note.id),
+                                journalTitle:
+                                  note.title || "Untitled Reflection",
+                                entryDate: note.entry_date,
+                                entryCreatedAt:
+                                  note.created_at || note.updated_at || null,
+                                actionSource: "card",
+                              });
+                            }}
                             className="text-[12px] font-bold text-[#a55f78] hover:underline cursor-pointer"
                           >
                             {isExpanded ? "Collapse preview" : "Expand inline"}
@@ -7868,7 +8019,7 @@ export default function JournalPage() {
                                 return;
                               }
                               e.preventDefault();
-                              openReader(note);
+                              openReader(note, { source: "expand_link" });
                             }}
                             className="text-[12px] font-bold text-muted hover:text-ink cursor-pointer"
                           >
@@ -7901,7 +8052,7 @@ export default function JournalPage() {
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleCopyEntry(note)}
+                          onClick={() => handleCopyEntry(note, "card")}
                           title="Copy text"
                           className="p-1.5 rounded-lg text-muted hover:text-ink cursor-pointer"
                         >
@@ -7913,7 +8064,7 @@ export default function JournalPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleExportEntryMarkdown(note)}
+                          onClick={() => handleExportEntryMarkdown(note, "card")}
                           title="Export as Markdown (.md)"
                           className="p-1.5 rounded-lg text-muted hover:text-ink cursor-pointer"
                         >
@@ -8168,7 +8319,10 @@ export default function JournalPage() {
                   <button
                     type="button"
                     disabled={!prevReadingNote}
-                    onClick={() => prevReadingNote && openReader(prevReadingNote)}
+                    onClick={() =>
+                      prevReadingNote &&
+                      openReader(prevReadingNote, { source: "reader_nav" })
+                    }
                     title={
                       prevReadingNote
                         ? `Previous: ${prevReadingNote.title || "Untitled"} (←)`
@@ -8186,7 +8340,10 @@ export default function JournalPage() {
                   <button
                     type="button"
                     disabled={!nextReadingNote}
-                    onClick={() => nextReadingNote && openReader(nextReadingNote)}
+                    onClick={() =>
+                      nextReadingNote &&
+                      openReader(nextReadingNote, { source: "reader_nav" })
+                    }
                     title={
                       nextReadingNote
                         ? `Next: ${nextReadingNote.title || "Untitled"} (→)`
@@ -8278,7 +8435,7 @@ export default function JournalPage() {
                 <span className="w-px h-4 bg-line mx-0.5 hidden sm:inline-block" />
                 <button
                   type="button"
-                  onClick={() => togglePinEntry(readingNote)}
+                  onClick={() => togglePinEntry(readingNote, "reader")}
                   title={readingNote.is_pinned ? "Unpin entry" : "Pin to top"}
                   className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                     readingNote.is_pinned
@@ -8296,7 +8453,7 @@ export default function JournalPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => toggleStarEntry(readingNote)}
+                  onClick={() => toggleStarEntry(readingNote, "reader")}
                   title={
                     readingNote.is_starred
                       ? "Remove star"
@@ -8468,7 +8625,7 @@ export default function JournalPage() {
               <div className="flex flex-wrap items-center gap-1.5 ml-auto">
                 <button
                   type="button"
-                  onClick={() => handleCopyEntry(readingNote)}
+                  onClick={() => handleCopyEntry(readingNote, "reader")}
                   title="Copy plain text"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
                 >
@@ -8486,7 +8643,18 @@ export default function JournalPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    logJournalAction({
+                      action: "print",
+                      journalId: String(readingNote.id),
+                      journalTitle: readingNote.title || "Untitled Reflection",
+                      entryDate: readingNote.entry_date,
+                      entryCreatedAt:
+                        readingNote.created_at || readingNote.updated_at || null,
+                      actionSource: "reader",
+                    });
+                    window.print();
+                  }}
                   title="Print reflection"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
                 >
@@ -8495,7 +8663,9 @@ export default function JournalPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleExportEntryMarkdown(readingNote)}
+                  onClick={() =>
+                    handleExportEntryMarkdown(readingNote, "reader")
+                  }
                   title="Export as Markdown (.md)"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-line text-[11.5px] font-bold text-muted hover:text-ink hover:border-[#d990a8] transition-colors cursor-pointer"
                 >
@@ -8504,7 +8674,7 @@ export default function JournalPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(readingNote.id)}
+                  onClick={() => handleDelete(readingNote.id, "reader")}
                   title="Delete entry"
                   className="p-2 rounded-xl bg-white border border-line text-red-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors cursor-pointer"
                 >
@@ -8512,7 +8682,7 @@ export default function JournalPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openEditor(readingNote)}
+                  onClick={() => openEditor(readingNote, { source: "reader" })}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d990a8] text-white text-[12px] font-bold hover:brightness-95 shadow-[0_6px_18px_-6px_rgba(217,144,168,0.75)] transition-all active:scale-[0.98] cursor-pointer"
                 >
                   <PenLine className="w-3.5 h-3.5" />

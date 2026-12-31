@@ -534,3 +534,41 @@ html.dark .moonday-shimmer {
     scale: 1;
   }
 }
+
+.recharts-default-tooltip {
+  background-color: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  color: var(--ink) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16) !important;
+}
+
+.recharts-tooltip-label {
+  color: var(--ink) !important;
+  font-weight: 800 !important;
+}
+
+.recharts-tooltip-item {
+  color: var(--muted) !important;
+}
+
+rect.recharts-tooltip-cursor {
+  fill: rgba(217, 144, 168, 0.14) !important;
+}
+
+path.recharts-tooltip-cursor {
+  fill: none !important;
+  stroke: var(--pink) !important;
+}
+
+html.dark rect.recharts-tooltip-cursor {
+  fill: rgba(223, 160, 181, 0.14) !important;
+}
+
+html.dark .recharts-cartesian-grid line {
+  stroke: rgba(223, 160, 181, 0.12) !important;
+}
+
+html.dark .recharts-text {
+  fill: var(--muted) !important;
+}

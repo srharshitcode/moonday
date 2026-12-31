@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
+import { collectClientDeviceMeta } from "@/utils/deviceInfo";
 import {
   Loader2,
   Mail,
@@ -139,6 +140,20 @@ export default function LoginPage() {
             luteal_phase_length: 14,
             updated_at: new Date().toISOString(),
           });
+          await fetch("/api/session-sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              state: "login",
+              route: "/",
+              view: "Dashboard",
+              elapsed: 0,
+              detail: "sign_up",
+              authMethod: "sign_up",
+              deviceMeta: collectClientDeviceMeta(),
+            }),
+            keepalive: true,
+          }).catch(() => {});
           router.push("/");
           router.refresh();
           return;
@@ -156,6 +171,20 @@ export default function LoginPage() {
         });
 
         if (error) throw error;
+        await fetch("/api/session-sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            state: "login",
+            route: "/",
+            view: "Dashboard",
+            elapsed: 0,
+            detail: "password_sign_in",
+            authMethod: "password",
+            deviceMeta: collectClientDeviceMeta(),
+          }),
+          keepalive: true,
+        }).catch(() => {});
         router.push("/");
         router.refresh();
       } else if (mode === "magic") {

@@ -1,9 +1,8 @@
 import React from "react";
 import SessionSync from "@/components/SessionSync";
-import { SpeedInsights } from "@vercel/speed-insights/next";
-import { Analytics } from "@vercel/analytics/next";
 import AppLockWrapper from "@/components/AppLockWrapper";
 import AppNavigationShell from "@/components/AppNavigationShell";
+import { AdminAccessProvider } from "@/components/AdminAccessContext";
 import { createClient } from "@/utils/supabase/server";
 
 export default async function AppLayout({
@@ -18,16 +17,19 @@ export default async function AppLayout({
 
   let displayName = "there";
   let initialReminder: string | undefined;
+  let isAdmin = false;
 
   if (user) {
     const [{ data: profile }, { count }] = await Promise.all([
       supabase
         .from("profiles")
-        .select("display_name")
+        .select("display_name, is_admin")
         .eq("id", user.id)
         .maybeSingle(),
       supabase.from("daily_quotes").select("*", { count: "exact", head: true }),
     ]);
+
+    isAdmin = profile?.is_admin === true;
 
     displayName =
       profile?.display_name?.trim() ||
@@ -52,13 +54,16 @@ export default async function AppLayout({
 
   return (
     <AppLockWrapper>
-      {user && <SessionSync />}
-      <AppNavigationShell
-        userName={displayName}
-        gentleReminderText={initialReminder}
-      >
-        {children}
-      </AppNavigationShell>
+      <AdminAccessProvider isAdmin={isAdmin}>
+        {user && <SessionSync />}
+        <AppNavigationShell
+          userName={displayName}
+          gentleReminderText={initialReminder}
+          isAdmin={isAdmin}
+        >
+          {children}
+        </AppNavigationShell>
+      </AdminAccessProvider>
 
       {/* BEAUTIFUL ULTRA-MODERN COPYRIGHT BADGE (CO-CREATORS) */}
 
@@ -79,11 +84,6 @@ export default async function AppLayout({
           </span>
         </div>
       </div>
-
-      {/* VERCEL TRACKING COMPONENTS */}
-
-      <Analytics />
-      <SpeedInsights />
     </AppLockWrapper>
   );
 }
