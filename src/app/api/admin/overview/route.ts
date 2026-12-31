@@ -5,7 +5,7 @@ import {
   DEVICE_ID_COOKIE,
   parseCookieHeaderValue,
   sanitizeDeviceId,
-} from "@/utils/deviceInfo";
+} from "@/utils/Info";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

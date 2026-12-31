@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
-import { collectClientDeviceMeta } from "@/utils/deviceInfo";
+import { collectClientDeviceMeta } from "@/utils/Info";
 import {
   Loader2,
   Mail,
@@ -95,9 +95,43 @@ export default function LoginPage() {
     text: string;
   } | null>(null);
 
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    if (reason === "signed_out") {
+      const id = window.setTimeout(() => {
+        setFeedback({
+          type: "error",
+          text: "This device was signed out remotely. Please sign in again.",
+        });
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, []);
+
 
   const supabase = createClient();
   const router = useRouter();
+
+  const resolveSafeNextPath = (): string => {
+    if (typeof window === "undefined") return "/";
+    const raw = new URLSearchParams(window.location.search).get("next");
+    if (
+      raw &&
+      raw.startsWith("/") &&
+      !raw.startsWith("//") &&
+      !raw.startsWith("/\\")
+    ) {
+      return raw;
+    }
+    return "/";
+  };
+
+  const getCallbackUrl = (): string => {
+    const safeNext = resolveSafeNextPath();
+    return safeNext !== "/"
+      ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`
+      : `${window.location.origin}/auth/callback`;
+  };
 
 
   const passwordStrength =
@@ -117,11 +151,12 @@ export default function LoginPage() {
     try {
       if (mode === "signup") {
         const cleanName = displayName.trim() || email.split("@")[0];
+        const safeNext = resolveSafeNextPath();
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
+            emailRedirectTo: getCallbackUrl(),
             data: {
               full_name: cleanName,
               display_name: cleanName,
@@ -145,8 +180,7 @@ export default function LoginPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               state: "login",
-              route: "/",
-              view: "Dashboard",
+              route: safeNext,
               elapsed: 0,
               detail: "sign_up",
               authMethod: "sign_up",
@@ -154,7 +188,7 @@ export default function LoginPage() {
             }),
             keepalive: true,
           }).catch(() => {});
-          router.push("/");
+          router.push(safeNext);
           router.refresh();
           return;
         }
@@ -165,6 +199,7 @@ export default function LoginPage() {
         });
 
       } else if (mode === "signin") {
+        const safeNext = resolveSafeNextPath();
         const { error } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
@@ -176,8 +211,7 @@ export default function LoginPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             state: "login",
-            route: "/",
-            view: "Dashboard",
+            route: safeNext,
             elapsed: 0,
             detail: "password_sign_in",
             authMethod: "password",
@@ -185,13 +219,13 @@ export default function LoginPage() {
           }),
           keepalive: true,
         }).catch(() => {});
-        router.push("/");
+        router.push(safeNext);
         router.refresh();
       } else if (mode === "magic") {
         const { error } = await supabase.auth.signInWithOtp({
           email: email.trim(),
           options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
+            emailRedirectTo: getCallbackUrl(),
           },
 
         });
@@ -205,7 +239,7 @@ export default function LoginPage() {
         const { error } = await supabase.auth.resetPasswordForEmail(
           email.trim(),
           {
-            redirectTo: `${window.location.origin}/auth/callback`,
+            redirectTo: getCallbackUrl(),
           },
         );
 

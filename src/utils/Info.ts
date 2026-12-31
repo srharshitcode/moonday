@@ -7,8 +7,58 @@ export interface ClientDeviceMeta {
   timezone?: string;
   language?: string;
   platform?: string;
+  platformVersion?: string;
+  model?: string;
   isPwa?: boolean;
   touchPoints?: number;
+}
+
+interface NavigatorUADataLike {
+  getHighEntropyValues?: (
+    hints: string[],
+  ) => Promise<{ platformVersion?: string; model?: string }>;
+}
+
+let cachedHighEntropyHints: {
+  platformVersion?: string;
+  model?: string;
+} | null = null;
+let highEntropyRequestStarted = false;
+
+function primeHighEntropyHints(): void {
+  if (typeof window === "undefined" || highEntropyRequestStarted) return;
+  const uaData = (
+    window.navigator as Navigator & { userAgentData?: NavigatorUADataLike }
+  ).userAgentData;
+  if (!uaData || typeof uaData.getHighEntropyValues !== "function") return;
+  highEntropyRequestStarted = true;
+  uaData
+    .getHighEntropyValues(["platformVersion", "model"])
+    .then((values) => {
+      const platformVersion =
+        typeof values.platformVersion === "string"
+          ? values.platformVersion.trim().slice(0, 32)
+          : undefined;
+      const model =
+        typeof values.model === "string"
+          ? values.model.trim().slice(0, 80)
+          : undefined;
+      cachedHighEntropyHints = {
+        platformVersion: platformVersion || undefined,
+        model: model || undefined,
+      };
+    })
+    .catch(() => {});
+}
+
+function formatAndroidHintVersion(raw: string): string | null {
+  const cleaned = raw.replace(/^"+|"+$/g, "").trim();
+  const match = cleaned.match(/^(\d+)(?:\.(\d+))?/);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = match[2] ? Number(match[2]) : 0;
+  if (!Number.isFinite(major) || major <= 0) return null;
+  return minor > 0 ? `${major}.${minor}` : String(major);
 }
 
 export interface ParsedDeviceInfo {
@@ -149,7 +199,10 @@ function detectOs(
 
   const androidMatch = ua.match(/Android ([\d.]+)/i);
   if (androidMatch) {
-    return { os: "Android", version: androidMatch[1] };
+    const hintVersion = platformHint
+      ? formatAndroidHintVersion(platformHint)
+      : null;
+    return { os: "Android", version: hintVersion || androidMatch[1] };
   }
 
   const macMatch = ua.match(/Mac OS X ([\d_]+)/i);
@@ -208,15 +261,28 @@ export function parseDeviceInfoFromHeaders(
     headers.get("sec-ch-ua-platform-version"),
     40,
   );
+  const resolvedPlatformVersion =
+    cleanHeader(clientMeta?.platformVersion ?? null, 40) || secPlatformVersion;
   const platformHint =
     cleanHeader(clientMeta?.platform ?? null, 60) ||
     cleanHeader(headers.get("sec-ch-ua-platform"), 60) ||
-    secPlatformVersion;
+    resolvedPlatformVersion;
 
   const { browser, version: browserVersion } = detectBrowser(ua, secChUa);
-  const { os, version: osVersion } = detectOs(ua, secPlatformVersion);
+  const { os, version: osVersion } = detectOs(ua, resolvedPlatformVersion);
   const deviceType = detectDeviceType(ua, platformHint);
-  const hardwareHint = detectHardwareHint(ua);
+  const rawModel =
+    cleanHeader(clientMeta?.model ?? null, 80)?.replace(/^"+|"+$/g, "").trim() ||
+    cleanHeader(headers.get("sec-ch-ua-model"), 80)
+      ?.replace(/^"+|"+$/g, "")
+      .trim() ||
+    null;
+  const modelLabel = rawModel
+    ? /^SM-[A-Z0-9]+$/i.test(rawModel)
+      ? `Samsung (${rawModel.toUpperCase()})`
+      : rawModel
+    : null;
+  const hardwareHint = modelLabel || detectHardwareHint(ua);
 
   const osLabel = osVersion ? `${os} ${osVersion}` : os;
   const browserLabel = browserVersion ? `${browser} ${browserVersion}` : browser;
@@ -270,6 +336,8 @@ export function collectClientDeviceMeta(): ClientDeviceMeta {
     }
   })();
 
+  primeHighEntropyHints();
+
   return {
     deviceId: storedId,
     screenResolution: `${window.screen?.width ?? 0}x${window.screen?.height ?? 0}`,
@@ -277,6 +345,8 @@ export function collectClientDeviceMeta(): ClientDeviceMeta {
     timezone,
     language: window.navigator?.language || undefined,
     platform: window.navigator?.platform || undefined,
+    platformVersion: cachedHighEntropyHints?.platformVersion,
+    model: cachedHighEntropyHints?.model,
     touchPoints: window.navigator?.maxTouchPoints ?? 0,
     isPwa,
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import { collectClientDeviceMeta } from "@/utils/deviceInfo";
+import { collectClientDeviceMeta } from "@/utils/Info";
 import { createClient } from "@/utils/supabase/client";
 import type { JournalTrackedAction } from "@/types/admin";
 

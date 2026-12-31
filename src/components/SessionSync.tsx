@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useCallback, useMemo } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
-import { collectClientDeviceMeta } from "@/utils/deviceInfo";
+import { collectClientDeviceMeta } from "@/utils/Info";
 
-type SyncState = "open" | "sync" | "input" | "focus" | "close";
+type SyncState = "open" | "sync" | "input" | "focus" | "idle" | "close";
 
 const ENDPOINT = "/api/session-sync";
 const SYNC_INTERVAL_MS = 10_000;
-const INPUT_THROTTLE_MS = 2_500;
+const IDLE_INTERVAL_MS = 25_000;
+const INPUT_THROTTLE_MS = 2_000;
+const CLICK_DEDUPE_MS = 350;
+const DEVICE_CONTROL_BC = "moonday_device_control";
 
 const VIEW_LABELS: Record<string, string> = {
   "/": "Dashboard",
@@ -51,13 +54,20 @@ function getViewLabel(route: string): string {
   return slug ? slug.replace(/\b\w/g, (c) => c.toUpperCase()) : "Dashboard";
 }
 
-function describeElement(target: EventTarget | null): string {
-  if (!(target instanceof HTMLElement)) return "page_click";
+function describeElement(target: EventTarget | null): {
+  detail: string;
+  isInteractive: boolean;
+} {
+  if (!(target instanceof HTMLElement)) {
+    return { detail: "page_click", isInteractive: false };
+  }
   const interactive = target.closest(
     "button, a, [role='button'], input[type='checkbox'], input[type='radio']",
   ) as HTMLElement | null;
 
-  if (!interactive) return "page_click";
+  if (!interactive) {
+    return { detail: "page_click", isInteractive: false };
+  }
 
   const label = (
     interactive.getAttribute("aria-label") ||
@@ -67,39 +77,45 @@ function describeElement(target: EventTarget | null): string {
   )
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 40);
+    .slice(0, 60);
 
-  return label ? `click: ${label}` : "button_click";
+  return {
+    detail: label ? `click: ${label}` : "button_click",
+    isInteractive: true,
+  };
 }
 
 export default function SessionSync() {
   const rawPathname = usePathname();
-  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const normalizedRoute = normalizeRoute(rawPathname);
 
   const activeRouteRef = useRef<string | null>(null);
   const lastFlushAtRef = useRef<number | null>(null);
   const lastInputSentRef = useRef<number>(0);
+  const lastClickSentRef = useRef<number>(0);
   const openGuardRef = useRef<{ route: string; ts: number }>({
     route: "",
     ts: 0,
   });
   const closeSentRef = useRef<boolean>(false);
+  const signingOutRef = useRef<boolean>(false);
+  const currentDeviceIdRef = useRef<string | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
   const pulseChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(
     null,
   );
 
-  useEffect(() => {
-    const channel = supabase.channel("moonday-admin-pulse", {
-      config: { broadcast: { self: false } },
-    });
-    channel.subscribe();
-    pulseChannelRef.current = channel;
-    return () => {
-      pulseChannelRef.current = null;
-      void supabase.removeChannel(channel);
-    };
+  const forceLocalSignOut = useCallback(async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    try {
+      window.sessionStorage.removeItem("moonday_unlocked");
+    } catch {}
+    try {
+      await supabase.auth.signOut({ scope: "local" });
+    } catch {}
+    window.location.replace("/login?reason=signed_out");
   }, [supabase]);
 
   const emitAdminPulse = useCallback((kind: string) => {
@@ -117,9 +133,6 @@ export default function SessionSync() {
     const now = Date.now();
     const elapsedSec = Math.floor((now - lastFlushAtRef.current) / 1000);
     if (elapsedSec > 0) {
-      
-      // Preserve sub-second remainders so accumulated durations stay exact
-
       lastFlushAtRef.current += elapsedSec * 1000;
     }
     return Math.min(Math.max(elapsedSec, 0), 300);
@@ -138,11 +151,17 @@ export default function SessionSync() {
       useBeacon = false,
     ) => {
       if (typeof window === "undefined" || !navigator.onLine) return;
+      if (signingOutRef.current) return;
+
+      const deviceMeta = collectClientDeviceMeta();
+      if (deviceMeta.deviceId && !currentDeviceIdRef.current) {
+        currentDeviceIdRef.current = deviceMeta.deviceId;
+      }
 
       const body = JSON.stringify({
         ...payload,
         view: getViewLabel(payload.route),
-        deviceMeta: collectClientDeviceMeta(),
+        deviceMeta,
       });
 
       if (useBeacon && typeof navigator.sendBeacon === "function") {
@@ -159,11 +178,15 @@ export default function SessionSync() {
         .then(async (res) => {
           if (!res.ok) return;
           try {
-            const data = (await res.json()) as { revoked?: boolean };
+            const data = (await res.json()) as {
+              revoked?: boolean;
+              deviceId?: string;
+            };
+            if (data?.deviceId) {
+              currentDeviceIdRef.current = data.deviceId;
+            }
             if (data?.revoked) {
-              await supabase.auth.signOut();
-              router.replace("/login");
-              router.refresh();
+              await forceLocalSignOut();
               return;
             }
             emitAdminPulse(payload.state);
@@ -171,16 +194,140 @@ export default function SessionSync() {
         })
         .catch(() => {});
     },
-    [supabase, router, emitAdminPulse],
+    [emitAdminPulse, forceLocalSignOut],
   );
 
-  // 1. Atomic route entry & previous-route flush
+  useEffect(() => {
+    let disposed = false;
+    let pulseChannel: ReturnType<typeof supabase.channel> | null = null;
+    let controlChannel: ReturnType<typeof supabase.channel> | null = null;
+    let deviceRowsChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const verifyRevocationNow = () => {
+      const currentRoute = activeRouteRef.current || "/";
+      postSync({
+        state: document.visibilityState === "visible" ? "focus" : "idle",
+        route: currentRoute,
+        elapsed: 0,
+        detail: "revocation_check",
+      });
+    };
+
+    const matchesThisDevice = (payload: {
+      userId?: string | null;
+      deviceId?: string | null;
+    }): boolean => {
+      const myUser = currentUserIdRef.current;
+      const myDev = currentDeviceIdRef.current;
+      if (myUser && payload.userId && payload.userId !== myUser) return false;
+      if (myDev && payload.deviceId && payload.deviceId !== myDev) return false;
+      return Boolean(payload.userId || payload.deviceId);
+    };
+
+    const init = async () => {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          supabase.realtime.setAuth(session.access_token);
+        }
+        const userId = session?.user?.id || null;
+        if (!userId || disposed) return;
+        currentUserIdRef.current = userId;
+
+        deviceRowsChannel = supabase
+          .channel(`moonday-self-device-${userId}`)
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "login_device_sessions",
+              filter: `user_id=eq.${userId}`,
+            },
+            (payload) => {
+              const row = payload.new as {
+                device_id?: string | null;
+                revoked_at?: string | null;
+              } | null;
+              if (!row?.revoked_at) return;
+              const myDev = currentDeviceIdRef.current;
+              if (myDev && row.device_id === myDev) {
+                void forceLocalSignOut();
+              } else if (!myDev) {
+                verifyRevocationNow();
+              }
+            },
+          )
+          .subscribe();
+      } catch {}
+
+      if (disposed) return;
+
+      pulseChannel = supabase.channel("moonday-admin-pulse", {
+        config: { broadcast: { self: false } },
+      });
+      pulseChannel.subscribe();
+      pulseChannelRef.current = pulseChannel;
+
+      controlChannel = supabase
+        .channel("moonday-device-control", {
+          config: { broadcast: { self: false } },
+        })
+        .on("broadcast", { event: "force_sign_out" }, (msg) => {
+          const data = (msg?.payload || {}) as {
+            userId?: string;
+            deviceId?: string;
+          };
+          if (matchesThisDevice(data)) {
+            verifyRevocationNow();
+          }
+        })
+        .subscribe();
+    };
+
+    void init();
+
+    const {
+      data: { subscription: authSub },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token);
+      }
+      currentUserIdRef.current = session?.user?.id || null;
+    });
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel(DEVICE_CONTROL_BC);
+        bc.onmessage = (event: MessageEvent) => {
+          const data = (event?.data || {}) as {
+            userId?: string;
+            deviceId?: string;
+          };
+          if (matchesThisDevice(data)) {
+            verifyRevocationNow();
+          }
+        };
+      }
+    } catch {}
+
+    return () => {
+      disposed = true;
+      pulseChannelRef.current = null;
+      authSub.unsubscribe();
+      bc?.close();
+      if (pulseChannel) void supabase.removeChannel(pulseChannel);
+      if (controlChannel) void supabase.removeChannel(controlChannel);
+      if (deviceRowsChannel) void supabase.removeChannel(deviceRowsChannel);
+    };
+  }, [supabase, postSync, forceLocalSignOut]);
 
   useEffect(() => {
     const prevRoute = activeRouteRef.current;
     const now = Date.now();
-
-    // Guard against React Strict Mode double-mount duplicating visit_count in dev
 
     if (
       openGuardRef.current.route === normalizedRoute &&
@@ -209,10 +356,8 @@ export default function SessionSync() {
     });
   }, [normalizedRoute, consumeElapsed, postSync]);
 
-  // 2. Periodic sync, user input refresh, visibility pause/resume, and unload beacon
-  
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
+    const activeIntervalId = window.setInterval(() => {
       const currentRoute = activeRouteRef.current;
       if (!currentRoute || document.visibilityState !== "visible") return;
       const elapsed = consumeElapsed();
@@ -224,7 +369,17 @@ export default function SessionSync() {
       });
     }, SYNC_INTERVAL_MS);
 
-   
+    const idleIntervalId = window.setInterval(() => {
+      const currentRoute = activeRouteRef.current;
+      if (!currentRoute || document.visibilityState === "visible") return;
+      postSync({
+        state: "idle",
+        route: currentRoute,
+        elapsed: 0,
+        detail: "tab_background",
+      });
+    }, IDLE_INTERVAL_MS);
+
     const handleVisibilityChange = () => {
       const currentRoute = activeRouteRef.current;
       if (!currentRoute) return;
@@ -232,15 +387,12 @@ export default function SessionSync() {
       if (document.visibilityState === "hidden") {
         const elapsed = consumeElapsed();
         lastFlushAtRef.current = null;
-        postSync(
-          {
-            state: "close",
-            route: currentRoute,
-            elapsed,
-            detail: "tab_hidden",
-          },
-          true,
-        );
+        postSync({
+          state: "idle",
+          route: currentRoute,
+          elapsed,
+          detail: "tab_background",
+        });
       } else {
         closeSentRef.current = false;
         lastFlushAtRef.current = Date.now();
@@ -253,7 +405,6 @@ export default function SessionSync() {
       }
     };
 
-   
     const handlePageUnload = () => {
       const currentRoute = activeRouteRef.current;
       if (!currentRoute || closeSentRef.current) return;
@@ -286,13 +437,18 @@ export default function SessionSync() {
       }
     };
 
-    
-    const pushInputSync = (detail: string) => {
+    const pushInputSync = (detail: string, isInteractive = false) => {
       const currentRoute = activeRouteRef.current;
       if (!currentRoute || document.visibilityState !== "visible") return;
       const now = Date.now();
-      if (now - lastInputSentRef.current < INPUT_THROTTLE_MS) return;
-      lastInputSentRef.current = now;
+      if (isInteractive) {
+        if (now - lastClickSentRef.current < CLICK_DEDUPE_MS) return;
+        lastClickSentRef.current = now;
+        lastInputSentRef.current = now;
+      } else {
+        if (now - lastInputSentRef.current < INPUT_THROTTLE_MS) return;
+        lastInputSentRef.current = now;
+      }
       const elapsed = consumeElapsed();
       postSync({
         state: "input",
@@ -302,15 +458,17 @@ export default function SessionSync() {
       });
     };
 
-  
-    const onClick = (e: MouseEvent) => pushInputSync(describeElement(e.target));
+    const onClick = (e: MouseEvent) => {
+      const info = describeElement(e.target);
+      pushInputSync(info.detail, info.isInteractive);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key.length === 1 || e.key === "Enter" || e.key === "Backspace") {
-        pushInputSync("typing");
+        pushInputSync("typing", false);
       }
     };
-    const onSubmit = () => pushInputSync("form_submit");
-    const onChange = () => pushInputSync("input_change");
+    const onSubmit = () => pushInputSync("form_submit", true);
+    const onChange = () => pushInputSync("input_change", false);
     const onOnline = () => {
       const currentRoute = activeRouteRef.current;
       if (!currentRoute) return;
@@ -343,7 +501,8 @@ export default function SessionSync() {
     });
 
     return () => {
-      window.clearInterval(intervalId);
+      window.clearInterval(activeIntervalId);
+      window.clearInterval(idleIntervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handlePageUnload);
       window.removeEventListener("beforeunload", handlePageUnload);

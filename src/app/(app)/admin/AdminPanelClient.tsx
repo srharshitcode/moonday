@@ -93,6 +93,9 @@ type UserPresenceFilter = "all" | "online" | "offline";
 type UserSortKey = "last_active" | "newest" | "journals" | "visits";
 
 const SAME_TAB_CHANNEL = "moonday_admin_journal_live";
+const DEVICE_CONTROL_BC = "moonday_device_control";
+const STALE_CONNECTED_MS = 30 * 60_000;
+const IDLE_THRESHOLD_MS = 2 * 60_000;
 
 const CHART_COLORS = [
   "#ba748c",
@@ -427,18 +430,45 @@ function isUserCurrentlyOnline(
   row: UserActivitySummaryRow | undefined,
   nowMs: number,
 ): boolean {
-  if (!row || !row.is_connected) return false;
+  if (!row || !row.is_connected || row.last_action === "sign_out") return false;
   const lastMs = Date.parse(row.last_activity_at);
-  return !Number.isNaN(lastMs) && nowMs - lastMs <= 90_000;
+  return !Number.isNaN(lastMs) && nowMs - lastMs <= STALE_CONNECTED_MS;
+}
+
+function isUserIdle(
+  row: UserActivitySummaryRow | undefined,
+  nowMs: number,
+): boolean {
+  if (!isUserCurrentlyOnline(row, nowMs) || !row) return false;
+  if (row.last_action === "tab_background" || row.last_action === "idle") {
+    return true;
+  }
+  const lastMs = Date.parse(row.last_activity_at);
+  return !Number.isNaN(lastMs) && nowMs - lastMs > IDLE_THRESHOLD_MS;
 }
 
 function isDeviceActiveNow(
   row: LoginDeviceSessionRow,
   nowMs: number,
 ): boolean {
-  if (row.revoked_at || !row.is_active) return false;
+  if (row.revoked_at || !row.is_active || row.last_event === "sign_out") {
+    return false;
+  }
   const lastMs = Date.parse(row.last_seen_at);
-  return !Number.isNaN(lastMs) && nowMs - lastMs <= 150_000;
+  return !Number.isNaN(lastMs) && nowMs - lastMs <= STALE_CONNECTED_MS;
+}
+
+function isDeviceIdle(row: LoginDeviceSessionRow, nowMs: number): boolean {
+  if (!isDeviceActiveNow(row, nowMs)) return false;
+  if (row.last_event === "idle" || row.last_event === "tab_background") {
+    return true;
+  }
+  const lastMs = Date.parse(row.last_seen_at);
+  return !Number.isNaN(lastMs) && nowMs - lastMs > IDLE_THRESHOLD_MS;
+}
+
+function buildJournalDeepLink(journalId: string): string {
+  return `/journal?entry=${encodeURIComponent(journalId)}&mode=read`;
 }
 
 function csvEscape(val: unknown): string {
@@ -477,7 +507,9 @@ interface MergedUserRecord {
   stats: AdminUserDeepStats | undefined;
   devices: LoginDeviceSessionRow[];
   loginEvents: LoginActivityEventRow[];
+  latestJournalLog: JournalActivityLogRow | null;
   online: boolean;
+  idle: boolean;
   lastActiveMs: number;
   lastSeenIso: string | null;
   latestLocation: string | null;
@@ -569,6 +601,9 @@ export default function AdminPanelClient({
   const isRefreshingRef = useRef(false);
   const debounceSyncTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const controlChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(
+    null,
+  );
   const autoSyncPausedRef = useRef(autoSyncPaused);
   useEffect(() => {
     autoSyncPausedRef.current = autoSyncPaused;
@@ -665,6 +700,7 @@ export default function AdminPanelClient({
     let disposed = false;
     let activeChannel: ReturnType<typeof supabase.channel> | null = null;
     let pulseChannel: ReturnType<typeof supabase.channel> | null = null;
+    let controlChannel: ReturnType<typeof supabase.channel> | null = null;
 
     const setupRealtime = async () => {
       try {
@@ -812,6 +848,13 @@ export default function AdminPanelClient({
         .subscribe((status) => {
           if (!disposed) setPulseStatus(status);
         });
+
+      controlChannel = supabase
+        .channel("moonday-device-control", {
+          config: { broadcast: { self: false } },
+        })
+        .subscribe();
+      controlChannelRef.current = controlChannel;
     };
 
     void setupRealtime();
@@ -860,6 +903,8 @@ export default function AdminPanelClient({
       window.removeEventListener("online", onOnline);
       if (activeChannel) void supabase.removeChannel(activeChannel);
       if (pulseChannel) void supabase.removeChannel(pulseChannel);
+      controlChannelRef.current = null;
+      if (controlChannel) void supabase.removeChannel(controlChannel);
     };
   }, [supabase, refreshAll, scheduleFastSync]);
 
@@ -1004,7 +1049,9 @@ export default function AdminPanelClient({
         stats,
         devices,
         loginEvents: events,
+        latestJournalLog: uJournals[0] || null,
         online: isUserCurrentlyOnline(activity, nowMs),
+        idle: isUserIdle(activity, nowMs),
         lastActiveMs,
         lastSeenIso,
         latestLocation:
@@ -1375,6 +1422,22 @@ export default function AdminPanelClient({
     } catch {}
   };
 
+  const handleCopyPrivateJournalLink = async (log: JournalActivityLogRow) => {
+    if (!log.journal_id || typeof window === "undefined") return;
+    const nextPath = buildJournalDeepLink(log.journal_id);
+    const loginUrl = `${window.location.origin}/login?next=${encodeURIComponent(nextPath)}`;
+    try {
+      await navigator.clipboard.writeText(loginUrl);
+      setCopiedKey(`priv-${log.id}`);
+      window.setTimeout(() => setCopiedKey(null), 2000);
+      showBanner(
+        "Private login link copied — paste into an Incognito/Private window to sign in and open this journal.",
+      );
+    } catch {
+      showBanner("Unable to copy link.");
+    }
+  };
+
   const handleCapturePreciseGps = () => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       showBanner("Geolocation is not supported in this browser.");
@@ -1435,8 +1498,26 @@ export default function AdminPanelClient({
   ) => {
     const promptMsg = remove
       ? `Remove "${session.device_name}" from the device list?`
-      : `Sign out "${session.device_name}" remotely? It will be signed out on its next sync.`;
+      : `Sign out "${session.device_name}" remotely right now?`;
     if (!window.confirm(promptMsg)) return;
+
+    const prevSessions = deviceSessions;
+    const optimisticAt = new Date().toISOString();
+    setDeviceSessions((prev) =>
+      remove
+        ? prev.filter((d) => d.id !== session.id)
+        : prev.map((d) =>
+            d.id === session.id
+              ? {
+                  ...d,
+                  revoked_at: optimisticAt,
+                  is_active: false,
+                  last_event: "device_revoked",
+                  last_signed_out_at: optimisticAt,
+                }
+              : d,
+          ),
+    );
 
     setRevokingSessionId(session.id);
     try {
@@ -1446,19 +1527,47 @@ export default function AdminPanelClient({
         body: JSON.stringify({ sessionId: session.id, remove }),
       });
       if (!res.ok) {
+        setDeviceSessions(prevSessions);
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         showBanner(err.error || "Unable to update device session.");
         return;
       }
+
+      if (!remove) {
+        const signal = {
+          userId: session.user_id,
+          deviceId: session.device_id,
+          sessionId: session.id,
+          ts: Date.now(),
+        };
+        try {
+          const ch = controlChannelRef.current;
+          if (ch) {
+            void ch.send({
+              type: "broadcast",
+              event: "force_sign_out",
+              payload: signal,
+            });
+          }
+        } catch {}
+        try {
+          if (typeof BroadcastChannel !== "undefined") {
+            const bc = new BroadcastChannel(DEVICE_CONTROL_BC);
+            bc.postMessage(signal);
+            bc.close();
+          }
+        } catch {}
+      }
+
       showBanner(
         remove
           ? `Removed ${session.device_name}.`
-          : `Revoked ${session.device_name}. It will sign out on next sync.`,
+          : `Signed out ${session.device_name} immediately.`,
       );
       trackVercelEvent(
         remove ? "admin_device_removed" : "admin_device_revoked",
       );
-      await refreshAll(true);
+      scheduleFastSync();
     } finally {
       setRevokingSessionId(null);
     }
@@ -2811,15 +2920,50 @@ export default function AdminPanelClient({
                         </div>
                       </div>
 
-                      <div className="md:text-right shrink-0 pl-12 md:pl-0 md:min-w-[165px]">
-                        <div className="text-[12px] font-extrabold text-ink tabular-nums whitespace-nowrap">
-                          {formatRelativeTime(log.created_at, nowMs)} ·{" "}
-                          {formatClockTime(log.created_at)}
+                      <div className="md:text-right shrink-0 pl-12 md:pl-0 md:min-w-[185px] flex flex-col md:items-end gap-2">
+                        <div>
+                          <div className="text-[12px] font-extrabold text-ink tabular-nums whitespace-nowrap">
+                            {formatRelativeTime(log.created_at, nowMs)} ·{" "}
+                            {formatClockTime(log.created_at)}
+                          </div>
+                          <div className="text-[11px] text-muted tabular-nums flex md:justify-end items-center gap-1 mt-0.5 whitespace-nowrap">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>{formatFullTimestamp(log.created_at)}</span>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-muted tabular-nums flex md:justify-end items-center gap-1 mt-0.5 whitespace-nowrap">
-                          <Clock className="w-3 h-3 shrink-0" />
-                          <span>{formatFullTimestamp(log.created_at)}</span>
-                        </div>
+                        {log.journal_id && log.action !== "delete" && (
+                          <div className="flex flex-wrap items-center md:justify-end gap-1.5">
+                            <a
+                              href={buildJournalDeepLink(log.journal_id)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] text-[10.5px] font-bold hover:brightness-95"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Open</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyPrivateJournalLink(log)
+                              }
+                              title="Copy /login link redirecting to this journal (paste into a Private/Incognito window)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-line text-ink text-[10.5px] font-bold hover:border-[#d990a8] cursor-pointer"
+                            >
+                              {copiedKey === `priv-${log.id}` ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3 text-[#a55f78]" />
+                                  <span>Private Link</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -3008,7 +3152,11 @@ export default function AdminPanelClient({
                                     : "bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
                                 }`}
                               >
-                                {u.online ? "Online Now" : "Offline"}
+                                {u.online
+                                  ? u.idle
+                                    ? "Online · Idle"
+                                    : "Online Now"
+                                  : "Offline"}
                               </span>
                             </div>
                             <div className="text-[11.5px] text-muted break-all mt-0.5">
@@ -3098,6 +3246,39 @@ export default function AdminPanelClient({
                             </span>
                           )}
                         </div>
+                        {u.latestJournalLog && (
+                          <div className="p-2.5 rounded-xl bg-[#fff8fa] border border-[#f4c2c2]/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="min-w-0">
+                              <span className="font-extrabold text-[#a55f78]">
+                                {ACTION_META[u.latestJournalLog.action]?.label ||
+                                  u.latestJournalLog.action}
+                              </span>
+                              <span className="text-ink font-semibold ml-1.5 break-words">
+                                {u.latestJournalLog.journal_title}
+                              </span>
+                              <span className="text-muted ml-1.5 tabular-nums">
+                                ({formatRelativeTime(u.latestJournalLog.created_at, nowMs)}{" "}
+                                · {formatClockTime(u.latestJournalLog.created_at)})
+                              </span>
+                            </div>
+                            {u.latestJournalLog.journal_id &&
+                              u.latestJournalLog.action !== "delete" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    u.latestJournalLog &&
+                                    void handleCopyPrivateJournalLink(
+                                      u.latestJournalLog,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-line text-[10px] font-bold text-[#a55f78] hover:border-[#d990a8] cursor-pointer shrink-0"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                  <span>Private Link</span>
+                                </button>
+                              )}
+                          </div>
+                        )}
                         <div className="p-2.5 rounded-xl bg-white border border-line/80 min-w-0 flex flex-col gap-1">
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-muted">
@@ -3335,6 +3516,7 @@ export default function AdminPanelClient({
                     Boolean(currentDeviceId) &&
                     d.device_id === currentDeviceId;
                   const activeNow = isDeviceActiveNow(d, nowMs);
+                  const deviceIdle = isDeviceIdle(d, nowMs);
                   const revoked = Boolean(d.revoked_at);
                   const owner = userLookupMap.get(d.user_id);
                   const geoBadge = formatGeoSourceBadge(
@@ -3405,10 +3587,12 @@ export default function AdminPanelClient({
                               {revoked
                                 ? "Revoked"
                                 : activeNow
-                                  ? "Active now"
+                                  ? deviceIdle
+                                    ? "Online · Idle"
+                                    : "Active now"
                                   : d.last_event === "sign_out"
                                     ? "Signed out"
-                                    : "Idle"}
+                                    : "Offline"}
                             </span>
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold border ${geoBadge.className}`}
@@ -4143,14 +4327,39 @@ export default function AdminPanelClient({
                             : ""}
                         </div>
                       </div>
-                      <div className="text-muted shrink-0 tabular-nums whitespace-nowrap text-right">
-                        <div className="font-bold text-ink">
-                          {formatRelativeTime(log.created_at, nowMs)} ·{" "}
-                          {formatClockTime(log.created_at)}
+                      <div className="text-muted shrink-0 tabular-nums whitespace-nowrap text-right flex flex-col items-end gap-1.5">
+                        <div>
+                          <div className="font-bold text-ink">
+                            {formatRelativeTime(log.created_at, nowMs)} ·{" "}
+                            {formatClockTime(log.created_at)}
+                          </div>
+                          <div className="text-[10px]">
+                            {formatFullTimestamp(log.created_at)}
+                          </div>
                         </div>
-                        <div className="text-[10px]">
-                          {formatFullTimestamp(log.created_at)}
-                        </div>
+                        {log.journal_id && log.action !== "delete" && (
+                          <div className="flex items-center gap-1">
+                            <a
+                              href={buildJournalDeepLink(log.journal_id)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#fff0f3] border border-[#f4c2c2] text-[#a55f78] text-[10px] font-bold hover:brightness-95"
+                            >
+                              <ExternalLink className="w-2.5 h-2.5" />
+                              <span>Open</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyPrivateJournalLink(log)
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-line text-ink text-[10px] font-bold hover:border-[#d990a8] cursor-pointer"
+                            >
+                              <Copy className="w-2.5 h-2.5 text-[#a55f78]" />
+                              <span>Private Link</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

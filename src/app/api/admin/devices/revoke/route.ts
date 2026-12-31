@@ -5,7 +5,7 @@ import {
   DEVICE_ID_COOKIE,
   parseCookieHeaderValue,
   sanitizeDeviceId,
-} from "@/utils/deviceInfo";
+} from "@/utils/Info";
 import { resolveAccurateIpAndGeo } from "@/utils/serverGeo";
 
 export const runtime = "nodejs";
@@ -136,5 +136,17 @@ export async function POST(request: Request) {
     await supabase.from("login_activity_events").insert(baseEvent);
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    session: {
+      id: targetSession.id,
+      user_id: targetSession.user_id,
+      device_id: targetSession.device_id,
+      revoked_at: body.remove ? null : nowIso,
+      is_active: false,
+      last_event: body.remove ? "device_removed" : "device_revoked",
+      last_signed_out_at: nowIso,
+      removed: Boolean(body.remove),
+    },
+  });
 }

@@ -5,7 +5,7 @@ import {
   type ClientDeviceMeta,
   parseDeviceInfoFromHeaders,
   resolveDeviceId,
-} from "@/utils/deviceInfo";
+} from "@/utils/Info";
 import { resolveAccurateIpAndGeo } from "@/utils/serverGeo";
 import type { JournalTrackedAction } from "@/types/admin";
 
@@ -215,16 +215,12 @@ export async function POST(request: Request) {
 
     let insertRes = await supabase
       .from("journal_activity_logs")
-      .insert(extendedRow)
-      .select("*")
-      .maybeSingle();
+      .insert(extendedRow);
 
     if (insertRes.error?.code === "42703") {
       insertRes = await supabase
         .from("journal_activity_logs")
-        .insert(baseRow)
-        .select("*")
-        .maybeSingle();
+        .insert(baseRow);
     }
 
     if (insertRes.error) {
@@ -236,7 +232,6 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({
       ok: true,
-      event: insertRes.data ?? null,
     });
     if (shouldSetCookie) {
       response.cookies.set(DEVICE_ID_COOKIE, deviceId, {

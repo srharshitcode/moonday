@@ -90,7 +90,12 @@ export async function proxy(request: NextRequest) {
 
   if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();
+    const targetPath = `${pathname}${request.nextUrl.search || ""}`;
     url.pathname = "/login";
+    url.search = "";
+    if (targetPath && targetPath !== "/") {
+      url.searchParams.set("next", targetPath);
+    }
     const redirectResponse = NextResponse.redirect(url);
 
     // Copy any cleared/deleted sb-* cookies onto the redirect response so the browser purges them
@@ -105,9 +110,12 @@ export async function proxy(request: NextRequest) {
   // 4. If user IS logged in and visits /login or /signup, redirect to dashboard ("/")
 
   if (user && (pathname === "/login" || pathname === "/signup")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    return NextResponse.redirect(url);
+    const rawNext = request.nextUrl.searchParams.get("next");
+    const safeNext =
+      rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/\\")
+        ? rawNext
+        : "/";
+    return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
   return supabaseResponse;

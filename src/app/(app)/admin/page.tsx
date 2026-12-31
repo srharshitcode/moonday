@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { getServerAdminStatus } from "@/utils/adminAuth";
 import { fetchAdminOverviewPayload } from "@/utils/adminOverview";
-import { DEVICE_ID_COOKIE, sanitizeDeviceId } from "@/utils/deviceInfo";
+import { DEVICE_ID_COOKIE, sanitizeDeviceId } from "@/utils/Info";
 import AdminPanelClient from "./AdminPanelClient";
 
 export const dynamic = "force-dynamic";

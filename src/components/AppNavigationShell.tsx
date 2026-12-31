@@ -29,7 +29,7 @@ import {
   ChevronRight,
   Timer,
 } from "lucide-react";
-import { collectClientDeviceMeta } from "@/utils/deviceInfo";
+import { collectClientDeviceMeta } from "@/utils/Info";
 
 interface DesktopNavItem {
   id: string;

@@ -5,13 +5,13 @@ import {
   type ClientDeviceMeta,
   parseDeviceInfoFromHeaders,
   resolveDeviceId,
-} from "@/utils/deviceInfo";
+} from "@/utils/Info";
 import { resolveAccurateIpAndGeo } from "@/utils/serverGeo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type SyncState = "login" | "open" | "sync" | "input" | "focus" | "close";
+type SyncState = "login" | "open" | "sync" | "input" | "focus" | "idle" | "close";
 
 interface SessionSyncPayload {
   state?: SyncState;
@@ -143,6 +143,7 @@ export async function POST(request: Request) {
       "sync",
       "input",
       "focus",
+      "idle",
       "close",
     ];
     const state: SyncState = validStates.includes(body.state as SyncState)
@@ -159,9 +160,11 @@ export async function POST(request: Request) {
         ? "sign_in"
         : state === "open"
           ? "page_visit"
-          : state === "close"
-            ? "page_leave"
-            : "active_heartbeat",
+          : state === "idle"
+            ? "idle"
+            : state === "close"
+              ? "page_leave"
+              : "active_heartbeat",
     );
 
     const deviceInfo = parseDeviceInfoFromHeaders(
@@ -339,9 +342,11 @@ export async function POST(request: Request) {
             ? detailText
             : isSignOut
               ? "sign_out"
-              : state === "close"
-                ? "tab_hidden"
-                : "session_active",
+              : state === "idle"
+                ? "idle"
+                : state === "close"
+                  ? "tab_closed"
+                  : "session_active",
           login_count: nextLoginCount,
           first_login_at:
             (existingDevice?.first_login_at as string | undefined) ?? nowIso,

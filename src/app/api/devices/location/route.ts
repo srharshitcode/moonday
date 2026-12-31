@@ -4,7 +4,7 @@ import {
   DEVICE_ID_COOKIE,
   parseDeviceInfoFromHeaders,
   resolveDeviceId,
-} from "@/utils/deviceInfo";
+} from "@/utils/Info";
 import {
   resolveAccurateIpAndGeo,
   reverseGeocodeGps,
