@@ -1456,6 +1456,98 @@ function resolveFontCss(
   );
 }
 
+const VALID_FONT_FAMILY_IDS = new Set<string>(FONT_FAMILIES.map((f) => f.id));
+
+function extractPrimaryFontFamily(fontFamilyValue: string): string {
+  const first = fontFamilyValue.split(",")[0] || "";
+  return first.replace(/^[\s'"]+|[\s'"]+$/g, "").trim();
+}
+
+const FONT_FAMILY_PRIMARY_NAME_MAP: ReadonlyMap<string, FontFamilyId> = (() => {
+  const map = new Map<string, FontFamilyId>();
+  for (const font of FONT_FAMILIES) {
+    if (font.id === "custom") continue;
+    const primary = extractPrimaryFontFamily(font.css).toLowerCase();
+    if (primary && !map.has(primary)) {
+      map.set(primary, font.id);
+    }
+  }
+  return map;
+})();
+
+function resolveFontIdFromElement(
+  el: HTMLElement,
+): { fontId: FontFamilyId; customName: string } | null {
+  const inlineId = el.getAttribute("data-inline-font");
+  if (inlineId && VALID_FONT_FAMILY_IDS.has(inlineId)) {
+    return {
+      fontId: inlineId as FontFamilyId,
+      customName: sanitizeCustomFontName(
+        el.getAttribute("data-custom-font") || "",
+      ),
+    };
+  }
+  const rawFamily = el.style?.fontFamily || el.getAttribute("face") || "";
+  if (!rawFamily) return null;
+  const primary = extractPrimaryFontFamily(rawFamily);
+  if (!primary) return null;
+  const presetId = FONT_FAMILY_PRIMARY_NAME_MAP.get(primary.toLowerCase());
+  if (presetId) {
+    return { fontId: presetId, customName: "" };
+  }
+  const cleanCustom = sanitizeCustomFontName(primary);
+  return cleanCustom ? { fontId: "custom", customName: cleanCustom } : null;
+}
+
+function ensureFontsForHtml(html: string) {
+  if (typeof document === "undefined" || !html) return;
+  const lower = html.toLowerCase();
+  if (
+    !lower.includes("font-family") &&
+    !lower.includes("data-inline-font") &&
+    !lower.includes("face=")
+  ) {
+    return;
+  }
+
+  let match: RegExpExecArray | null;
+
+  const inlineIdRegex = /data-inline-font=["']([a-z0-9_]+)["']/gi;
+  while ((match = inlineIdRegex.exec(html)) !== null) {
+    const id = match[1];
+    if (id !== "custom" && VALID_FONT_FAMILY_IDS.has(id)) {
+      ensureGoogleFontsLoaded(id);
+    }
+  }
+
+  const customAttrRegex = /data-custom-font=["']([^"']+)["']/gi;
+  while ((match = customAttrRegex.exec(html)) !== null) {
+    const clean = sanitizeCustomFontName(match[1]);
+    if (clean) ensureGoogleFontsLoaded("custom", clean);
+  }
+
+  const styleAttrRegex = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  while ((match = styleAttrRegex.exec(html)) !== null) {
+    const styleVal = (match[1] ?? match[2] ?? "")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'");
+    const fontFamilyRegex = /font-family\s*:\s*([^;]+)/gi;
+    let familyMatch: RegExpExecArray | null;
+    while ((familyMatch = fontFamilyRegex.exec(styleVal)) !== null) {
+      const primary = extractPrimaryFontFamily(familyMatch[1]).toLowerCase();
+      const presetId = FONT_FAMILY_PRIMARY_NAME_MAP.get(primary);
+      if (presetId) ensureGoogleFontsLoaded(presetId);
+    }
+  }
+
+  const faceAttrRegex = /face=["']([^"']+)["']/gi;
+  while ((match = faceAttrRegex.exec(html)) !== null) {
+    const primary = extractPrimaryFontFamily(match[1]).toLowerCase();
+    const presetId = FONT_FAMILY_PRIMARY_NAME_MAP.get(primary);
+    if (presetId) ensureGoogleFontsLoaded(presetId);
+  }
+}
+
 function resolveFontSizePx(fontFamilyId: FontFamilyId, basePx: number): number {
   const offset =
     FONT_FAMILIES.find((f) => f.id === fontFamilyId)?.sizeOffset ?? 0;
@@ -2671,11 +2763,19 @@ function syncChecklistBlockStyles(root: HTMLElement) {
       const hasActualText = rawText.length > 0;
 
       if (isChecked && hasActualText) {
-        textEl.style.textDecoration = "line-through";
-        textEl.style.opacity = "0.65";
+        if (textEl.style.textDecoration !== "line-through") {
+          textEl.style.textDecoration = "line-through";
+        }
+        if (textEl.style.opacity !== "0.65") {
+          textEl.style.opacity = "0.65";
+        }
       } else {
-        textEl.style.textDecoration = "none";
-        textEl.style.opacity = "1";
+        if (textEl.style.textDecoration !== "none") {
+          textEl.style.textDecoration = "none";
+        }
+        if (textEl.style.opacity !== "1") {
+          textEl.style.opacity = "1";
+        }
       }
     }
   });
@@ -2725,15 +2825,399 @@ function syncRuledSpanSnapping(root: HTMLElement, ruledRowPx: number) {
   sizedNodes.forEach((el) => {
     const px = parseFloat(el.style.fontSize || "");
     if (!Number.isFinite(px) || px <= 0) {
-      el.removeAttribute("data-size-span");
+      if (el.hasAttribute("data-size-span")) {
+        el.removeAttribute("data-size-span");
+      }
       return;
     }
     const rowsNeeded = Math.max(
       1,
       Math.min(3, Math.ceil((px * 1.18) / ruledRowPx)),
     );
-    el.setAttribute("data-size-span", String(rowsNeeded));
+    const nextVal = String(rowsNeeded);
+    if (el.getAttribute("data-size-span") !== nextVal) {
+      el.setAttribute("data-size-span", nextVal);
+    }
   });
+}
+
+const INLINE_FONT_SENTINEL = "moonday-font-target";
+
+interface EditorSelectionUiState {
+  syncKey: string;
+  hasSelection: boolean;
+  inlineFontFamilyId: FontFamilyId | null;
+  inlineCustomFontName: string;
+  isMixedFont: boolean;
+  inlineFontSizeLabel: string | null;
+  customFontInputOpen: boolean;
+  customFontDraftOverride: string | null;
+}
+
+function createEmptySelectionState(syncKey: string): EditorSelectionUiState {
+  return {
+    syncKey,
+    hasSelection: false,
+    inlineFontFamilyId: null,
+    inlineCustomFontName: "",
+    isMixedFont: false,
+    inlineFontSizeLabel: null,
+    customFontInputOpen: false,
+    customFontDraftOverride: null,
+  };
+}
+
+function rangeContainsLiveNodes(range: Range, root: HTMLElement): boolean {
+  return root.contains(range.startContainer) && root.contains(range.endContainer);
+}
+
+function rangeHasSelectableText(range: Range): boolean {
+  return !range.collapsed && range.toString().length > 0;
+}
+
+function clampRangeToEditor(sel: Selection, root: HTMLElement): Range | null {
+  if (sel.rangeCount === 0) return null;
+  const raw = sel.getRangeAt(0);
+  const anchorNode = sel.anchorNode;
+  const focusNode = sel.focusNode;
+  if (!anchorNode || !root.contains(anchorNode)) return null;
+  if (focusNode && root.contains(focusNode)) {
+    return raw.cloneRange();
+  }
+  if (!focusNode) return null;
+  try {
+    const pos = root.compareDocumentPosition(focusNode);
+    const clamped = document.createRange();
+    if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
+      clamped.setStart(root, 0);
+      clamped.setEnd(anchorNode, sel.anchorOffset);
+      return clamped;
+    }
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING) {
+      clamped.setStart(anchorNode, sel.anchorOffset);
+      clamped.setEnd(root, root.childNodes.length);
+      return clamped;
+    }
+  } catch {}
+  return null;
+}
+
+function getEffectiveFontForNode(
+  node: Node | null,
+  root: HTMLElement,
+): { fontId: FontFamilyId; customName: string } | null {
+  let curr: Node | null =
+    node && node.nodeType === Node.ELEMENT_NODE ? node : node?.parentNode || null;
+  while (curr && curr !== root) {
+    if (curr.nodeType === Node.ELEMENT_NODE) {
+      const resolved = resolveFontIdFromElement(curr as HTMLElement);
+      if (resolved) return resolved;
+    }
+    curr = curr.parentNode;
+  }
+  return null;
+}
+
+function detectSelectionFont(
+  range: Range,
+  root: HTMLElement,
+  baseFontId: FontFamilyId,
+  baseCustomFontName: string,
+): {
+  fontId: FontFamilyId | null;
+  customName: string;
+  isMixed: boolean;
+} {
+  if (!rangeHasSelectableText(range)) {
+    const info = getEffectiveFontForNode(range.startContainer, root);
+    if (!info) return { fontId: null, customName: "", isMixed: false };
+    return {
+      fontId: info.fontId,
+      customName: info.customName,
+      isMixed: false,
+    };
+  }
+
+  const scope =
+    range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentNode || root;
+  const walkerRoot = root.contains(scope) ? scope : root;
+  const walker = document.createTreeWalker(walkerRoot, NodeFilter.SHOW_TEXT);
+
+  let found: { fontId: FontFamilyId; customName: string } | null = null;
+  let foundKey = "";
+  let inspected = 0;
+  let current = walker.nextNode();
+
+  while (current && inspected < 600) {
+    const textNode = current as Text;
+    current = walker.nextNode();
+    let intersects = false;
+    try {
+      intersects = range.intersectsNode(textNode);
+    } catch {
+      continue;
+    }
+    if (!intersects) continue;
+    if (textNode.parentElement?.closest('[contenteditable="false"]')) continue;
+    const len = textNode.nodeValue?.length ?? 0;
+    const start = textNode === range.startContainer ? range.startOffset : 0;
+    const end = textNode === range.endContainer ? range.endOffset : len;
+    if (end <= start) continue;
+    const slice = (textNode.nodeValue || "").slice(start, end);
+    if (!slice) continue;
+    inspected++;
+
+    const info = getEffectiveFontForNode(textNode, root) ?? {
+      fontId: baseFontId,
+      customName: baseCustomFontName,
+    };
+    const key = `${info.fontId}|${info.customName.toLowerCase()}`;
+    if (!found) {
+      found = info;
+      foundKey = key;
+    } else if (key !== foundKey) {
+      return { fontId: null, customName: "", isMixed: true };
+    }
+  }
+
+  if (!found) {
+    const info = getEffectiveFontForNode(range.startContainer, root);
+    return {
+      fontId: info?.fontId ?? null,
+      customName: info?.customName ?? "",
+      isMixed: false,
+    };
+  }
+
+  const matchesBase =
+    found.fontId === baseFontId &&
+    (found.fontId !== "custom" ||
+      found.customName.toLowerCase() === baseCustomFontName.toLowerCase());
+  if (matchesBase) {
+    return { fontId: null, customName: "", isMixed: false };
+  }
+  return {
+    fontId: found.fontId,
+    customName: found.customName,
+    isMixed: false,
+  };
+}
+
+function getEdgeTextNode(el: Node, fromEnd: boolean): Text | null {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  if (!fromEnd) {
+    return walker.nextNode() as Text | null;
+  }
+  let last: Text | null = null;
+  let curr = walker.nextNode();
+  while (curr) {
+    last = curr as Text;
+    curr = walker.nextNode();
+  }
+  return last;
+}
+
+function selectFormattedElements(
+  elements: HTMLElement[],
+  sel: Selection,
+): Range | null {
+  const live = elements.filter((el) => el.isConnected);
+  if (live.length === 0) return null;
+  const newRange = document.createRange();
+  const firstText = getEdgeTextNode(live[0], false);
+  const lastText = getEdgeTextNode(live[live.length - 1], true);
+  try {
+    if (firstText && lastText) {
+      newRange.setStart(firstText, 0);
+      newRange.setEnd(lastText, lastText.nodeValue?.length ?? 0);
+    } else {
+      newRange.setStartBefore(live[0]);
+      newRange.setEndAfter(live[live.length - 1]);
+    }
+    sel.removeAllRanges();
+    sel.addRange(newRange);
+    return newRange.cloneRange();
+  } catch {
+    return null;
+  }
+}
+
+function applyInlineFontAttrs(
+  el: HTMLElement,
+  fontCss: string,
+  fontId: FontFamilyId,
+  cleanCustomName: string,
+) {
+  el.style.fontFamily = fontCss;
+  el.setAttribute("data-inline-font", fontId);
+  if (fontId === "custom" && cleanCustomName) {
+    el.setAttribute("data-custom-font", cleanCustomName);
+  } else {
+    el.removeAttribute("data-custom-font");
+  }
+}
+
+function stripConflictingDescendantFonts(container: HTMLElement) {
+  container
+    .querySelectorAll<HTMLElement>(
+      "[style*='font-family' i], font[face], [data-inline-font], [data-custom-font]",
+    )
+    .forEach((el) => {
+      if (el.closest('[contenteditable="false"]')) return;
+      el.style.removeProperty("font-family");
+      el.removeAttribute("face");
+      el.removeAttribute("data-inline-font");
+      el.removeAttribute("data-custom-font");
+      if (!el.getAttribute("style")?.trim()) {
+        el.removeAttribute("style");
+      }
+    });
+}
+
+function applyInlineFontWithRangeFallback(
+  range: Range,
+  root: HTMLElement,
+  fontCss: string,
+  fontId: FontFamilyId,
+  cleanCustomName: string,
+): HTMLElement[] {
+  const scope =
+    range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentNode || root;
+  const walkerRoot = root.contains(scope) ? scope : root;
+  const walker = document.createTreeWalker(walkerRoot, NodeFilter.SHOW_TEXT);
+  const segments: Array<{ node: Text; start: number; end: number }> = [];
+
+  let current = walker.nextNode();
+  while (current) {
+    const textNode = current as Text;
+    current = walker.nextNode();
+    let intersects = false;
+    try {
+      intersects = range.intersectsNode(textNode);
+    } catch {
+      continue;
+    }
+    if (!intersects) continue;
+    if (textNode.parentElement?.closest('[contenteditable="false"]')) continue;
+    const len = textNode.nodeValue?.length ?? 0;
+    const start = textNode === range.startContainer ? range.startOffset : 0;
+    const end = textNode === range.endContainer ? range.endOffset : len;
+    if (end <= start) continue;
+    segments.push({ node: textNode, start, end });
+  }
+
+  const createdSpans: HTMLElement[] = [];
+  for (const seg of segments) {
+    let target = seg.node;
+    const len = target.nodeValue?.length ?? 0;
+    if (seg.end < len) {
+      target.splitText(seg.end);
+    }
+    if (seg.start > 0) {
+      target = target.splitText(seg.start);
+    }
+    const span = document.createElement("span");
+    applyInlineFontAttrs(span, fontCss, fontId, cleanCustomName);
+    target.parentNode?.insertBefore(span, target);
+    span.appendChild(target);
+    createdSpans.push(span);
+  }
+  return createdSpans;
+}
+
+function applyInlineFontToSelection(
+  root: HTMLElement,
+  sel: Selection,
+  range: Range,
+  fontId: FontFamilyId,
+  cleanCustomName: string,
+): Range | null {
+  const fontCss = resolveFontCss(fontId, cleanCustomName);
+  const fallbackSnapshot = range.cloneRange();
+
+  sel.removeAllRanges();
+  sel.addRange(range.cloneRange());
+
+  try {
+    document.execCommand("styleWithCSS", false, "true");
+  } catch {}
+  try {
+    document.execCommand("fontName", false, INLINE_FONT_SENTINEL);
+  } catch {}
+
+  const rawMatches = Array.from(
+    root.querySelectorAll<HTMLElement>(
+      `font[face*="${INLINE_FONT_SENTINEL}" i], [style*="${INLINE_FONT_SENTINEL}" i]`,
+    ),
+  );
+
+  // Convert bottom-up so nested <font> tags replace cleanly without invalidating parent refs
+  const converted: HTMLElement[] = [];
+  for (let i = rawMatches.length - 1; i >= 0; i--) {
+    const el = rawMatches[i];
+    if (!el.isConnected || el.closest('[contenteditable="false"]')) continue;
+    if (el.tagName.toLowerCase() === "font") {
+      const span = document.createElement("span");
+      const existingStyle = el.getAttribute("style");
+      if (existingStyle) span.setAttribute("style", existingStyle);
+      const colorAttr = el.getAttribute("color")?.trim();
+      if (colorAttr && !span.style.color) {
+        span.style.color = colorAttr;
+      }
+      const sizeAttr = el.getAttribute("size")?.trim();
+      const sizeMap: Record<string, string> = {
+        "1": "x-small",
+        "2": "small",
+        "3": "medium",
+        "4": "large",
+        "5": "x-large",
+        "6": "xx-large",
+        "7": "xxx-large",
+      };
+      if (sizeAttr && sizeMap[sizeAttr] && !span.style.fontSize) {
+        span.style.fontSize = sizeMap[sizeAttr];
+      }
+      while (el.firstChild) {
+        span.appendChild(el.firstChild);
+      }
+      applyInlineFontAttrs(span, fontCss, fontId, cleanCustomName);
+      el.replaceWith(span);
+      converted.push(span);
+    } else {
+      applyInlineFontAttrs(el, fontCss, fontId, cleanCustomName);
+      converted.push(el);
+    }
+  }
+  converted.reverse();
+
+  const topLevelApplied = converted.filter(
+    (el) => !converted.some((other) => other !== el && other.contains(el)),
+  );
+
+  let finalApplied: HTMLElement[];
+  if (topLevelApplied.length > 0) {
+    for (const el of topLevelApplied) {
+      stripConflictingDescendantFonts(el);
+      applyInlineFontAttrs(el, fontCss, fontId, cleanCustomName);
+    }
+    finalApplied = topLevelApplied;
+  } else if (rangeContainsLiveNodes(fallbackSnapshot, root)) {
+    finalApplied = applyInlineFontWithRangeFallback(
+      fallbackSnapshot,
+      root,
+      fontCss,
+      fontId,
+      cleanCustomName,
+    );
+  } else {
+    finalApplied = [];
+  }
+
+  return selectFormattedElements(finalApplied, sel);
 }
 
 /**
@@ -2750,7 +3234,6 @@ const RichTextEditor = ({
   fontFamilyId,
   onFontFamilyChange,
   customFontName,
-  onCustomFontNameChange,
   fontSizePx = 20,
   onFontSizePxChange,
   lineSpacing,
@@ -2770,9 +3253,8 @@ const RichTextEditor = ({
   paperStyle: PaperStyle;
   onPaperStyleChange: (style: PaperStyle) => void;
   fontFamilyId: FontFamilyId;
-  onFontFamilyChange: (id: FontFamilyId) => void;
+  onFontFamilyChange: (id: FontFamilyId, customFontName?: string) => void;
   customFontName: string;
-  onCustomFontNameChange: (name: string) => void;
   fontSizePx?: number;
   onFontSizePxChange?: (size: number) => void;
   lineSpacing: LineSpacingOption;
@@ -2785,8 +3267,11 @@ const RichTextEditor = ({
   onToggleZenMode: () => void;
   onOpenTemplateModal: () => void;
 }) => {
+  const editorContainerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
+  const isRestoringSelectionRef = useRef(false);
+  const customFontInputRef = useRef<HTMLInputElement>(null);
   const lastSyncKeyRef = useRef<string>("");
 
   const [fallbackFontSizePx, setFallbackFontSizePx] = useState<number>(20);
@@ -2821,8 +3306,6 @@ const RichTextEditor = ({
   const [showStyleBar, setShowStyleBar] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const effectiveStickyTop = isZenMode ? 0 : measuredHeaderPx;
-  const [customFontDraftOverride, setCustomFontDraftOverride] = useState<string | null>(null);
-  const customFontDraft = customFontDraftOverride ?? customFontName;
 
   const [activeFormats, setActiveFormats] = useState({
     bold: false,
@@ -2831,6 +3314,78 @@ const RichTextEditor = ({
     strikeThrough: false,
   });
 
+  const [rawSelectionState, setRawSelectionState] =
+    useState<EditorSelectionUiState>(() =>
+      createEmptySelectionState(editorSyncKey),
+    );
+  const selectionState =
+    rawSelectionState.syncKey === editorSyncKey
+      ? rawSelectionState
+      : createEmptySelectionState(editorSyncKey);
+
+  const hasTextSelection = selectionState.hasSelection;
+  const inlineFontFamilyId = selectionState.inlineFontFamilyId;
+  const inlineCustomFontName = selectionState.inlineCustomFontName;
+  const isMixedInlineFont = selectionState.isMixedFont;
+  const inlineFontSizeLabel = selectionState.inlineFontSizeLabel;
+  const customFontInputOpen = selectionState.customFontInputOpen;
+
+  const updateSelectionState = useCallback(
+    (
+      updater:
+        | Partial<Omit<EditorSelectionUiState, "syncKey">>
+        | ((prev: EditorSelectionUiState) => EditorSelectionUiState),
+    ) => {
+      setRawSelectionState((prevRaw) => {
+        const prev =
+          prevRaw.syncKey === editorSyncKey
+            ? prevRaw
+            : createEmptySelectionState(editorSyncKey);
+        const next =
+          typeof updater === "function"
+            ? updater(prev)
+            : { ...prev, ...updater, syncKey: editorSyncKey };
+        if (
+          next.syncKey === prev.syncKey &&
+          next.hasSelection === prev.hasSelection &&
+          next.inlineFontFamilyId === prev.inlineFontFamilyId &&
+          next.inlineCustomFontName === prev.inlineCustomFontName &&
+          next.isMixedFont === prev.isMixedFont &&
+          next.inlineFontSizeLabel === prev.inlineFontSizeLabel &&
+          next.customFontInputOpen === prev.customFontInputOpen &&
+          next.customFontDraftOverride === prev.customFontDraftOverride
+        ) {
+          return prevRaw;
+        }
+        return next;
+      });
+    },
+    [editorSyncKey],
+  );
+
+  const showCustomFontInput =
+    customFontInputOpen ||
+    (hasTextSelection
+      ? inlineFontFamilyId === "custom"
+      : fontFamilyId === "custom");
+
+  const activeCustomFontLabel = hasTextSelection
+    ? inlineFontFamilyId === "custom"
+      ? inlineCustomFontName
+      : ""
+    : fontFamilyId === "custom"
+      ? customFontName
+      : "";
+
+  const customFontDraft =
+    selectionState.customFontDraftOverride ?? activeCustomFontLabel;
+
+  const selectedFontFamilyValue: string = isMixedInlineFont
+    ? "__mixed__"
+    : customFontInputOpen
+      ? "custom"
+      : (inlineFontFamilyId ?? fontFamilyId);
+
   const defaultLabelForBaseSize = useMemo(() => {
     const exact = FONT_SIZES.find(
       (f) => parseInt(f.size, 10) === safeFontSizePx,
@@ -2838,7 +3393,6 @@ const RichTextEditor = ({
     return exact ? exact.label : "Normal (Default)";
   }, [safeFontSizePx]);
 
-  const [inlineFontSizeLabel, setInlineFontSizeLabel] = useState<string | null>(null);
   const selectedFontSizeLabel = inlineFontSizeLabel ?? defaultLabelForBaseSize;
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -2979,81 +3533,259 @@ const RichTextEditor = ({
   }, []);
 
   // Only replace DOM innerHTML when an explicit external sync key changes
-  
   useEffect(() => {
     if (!editorRef.current) return;
     if (lastSyncKeyRef.current !== editorSyncKey) {
+      savedRangeRef.current = null;
       editorRef.current.innerHTML = value || "";
+      ensureFontsForHtml(value || "");
       syncChecklistBlockStyles(editorRef.current);
       syncRuledSpanSnapping(editorRef.current, ruledRowPx);
       lastSyncKeyRef.current = editorSyncKey;
     }
   }, [value, editorSyncKey, ruledRowPx]);
 
-  // Re-snap any inline sized spans whenever ruledRowPx changes 
-
+  // Re-snap any inline sized spans whenever ruledRowPx changes
   useEffect(() => {
     if (!editorRef.current) return;
     syncRuledSpanSnapping(editorRef.current, ruledRowPx);
   }, [ruledRowPx, paperStyle]);
 
-  const saveCurrentSelection = useCallback(() => {
-    if (typeof window === "undefined") return;
-    const sel = window.getSelection();
-    if (
-      sel &&
-      sel.rangeCount > 0 &&
-      editorRef.current?.contains(sel.anchorNode)
-    ) {
-      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+  useEffect(() => {
+    if (customFontInputOpen) {
+      customFontInputRef.current?.focus({ preventScroll: true });
     }
+  }, [customFontInputOpen]);
+
+  const getSavedNonCollapsedRange = useCallback((): Range | null => {
+    const root = editorRef.current;
+    const saved = savedRangeRef.current;
+    if (!root || !saved) return null;
+    if (!rangeContainsLiveNodes(saved, root)) {
+      savedRangeRef.current = null;
+      return null;
+    }
+    return rangeHasSelectableText(saved) ? saved.cloneRange() : null;
   }, []);
 
-  const restoreSavedSelection = useCallback(() => {
-    if (typeof window === "undefined") return null;
-    const sel = window.getSelection();
-    if (sel && savedRangeRef.current) {
-      try {
-        sel.removeAllRanges();
-        sel.addRange(savedRangeRef.current);
-      } catch {}
+  const saveCurrentSelection = useCallback(() => {
+    if (typeof window === "undefined" || isRestoringSelectionRef.current) {
+      return;
     }
-    return sel;
+    const root = editorRef.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const clamped = clampRangeToEditor(sel, root);
+    if (!clamped) return;
+    savedRangeRef.current = clamped.cloneRange();
   }, []);
+
+  const restoreSavedSelection = useCallback(
+    (focusEditor = false): Selection | null => {
+      if (typeof window === "undefined") return null;
+      const root = editorRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel) return sel;
+
+      // Capture a live clone BEFORE focusing so focus-triggered selectionchange cannot clobber it
+      const saved = savedRangeRef.current;
+      const snapshot =
+        saved && rangeContainsLiveNodes(saved, root)
+          ? saved.cloneRange()
+          : saved && ((savedRangeRef.current = null), null);
+
+      isRestoringSelectionRef.current = true;
+      try {
+        if (focusEditor) {
+          root.focus({ preventScroll: true });
+        }
+        if (snapshot && rangeContainsLiveNodes(snapshot, root)) {
+          sel.removeAllRanges();
+          sel.addRange(snapshot);
+        }
+      } catch {
+      } finally {
+        isRestoringSelectionRef.current = false;
+      }
+      return sel;
+    },
+    [],
+  );
+
+  const updateActiveStatesFromRange = useCallback(
+    (range: Range | null) => {
+      if (typeof window === "undefined") return;
+      const root = editorRef.current;
+      if (!root || !range || !rangeContainsLiveNodes(range, root)) {
+        updateSelectionState((prev) => ({
+          ...prev,
+          hasSelection: false,
+          inlineFontFamilyId: null,
+          inlineCustomFontName: "",
+          isMixedFont: false,
+          inlineFontSizeLabel: null,
+        }));
+        return;
+      }
+
+      try {
+        const nextBold = document.queryCommandState("bold");
+        const nextItalic = document.queryCommandState("italic");
+        const nextUnderline = document.queryCommandState("underline");
+        const nextStrike = document.queryCommandState("strikeThrough");
+        setActiveFormats((prev) =>
+          prev.bold === nextBold &&
+          prev.italic === nextItalic &&
+          prev.underline === nextUnderline &&
+          prev.strikeThrough === nextStrike
+            ? prev
+            : {
+                bold: nextBold,
+                italic: nextItalic,
+                underline: nextUnderline,
+                strikeThrough: nextStrike,
+              },
+        );
+      } catch {}
+
+      let node: Node | null = range.startContainer;
+      let inlineSize = "";
+      while (node && node !== root) {
+        if (
+          node.nodeType === Node.ELEMENT_NODE &&
+          (node as HTMLElement).style?.fontSize
+        ) {
+          inlineSize = (node as HTMLElement).style.fontSize;
+          break;
+        }
+        node = node.parentNode;
+      }
+      const sizeMatch = FONT_SIZES.find((f) => f.size === inlineSize);
+      const fontInfo = detectSelectionFont(
+        range,
+        root,
+        fontFamilyId,
+        customFontName,
+      );
+      const hasSel = rangeHasSelectableText(range);
+
+      updateSelectionState((prev) => ({
+        ...prev,
+        hasSelection: hasSel,
+        inlineFontFamilyId: fontInfo.fontId,
+        inlineCustomFontName: fontInfo.customName,
+        isMixedFont: fontInfo.isMixed,
+        inlineFontSizeLabel: sizeMatch ? sizeMatch.label : null,
+      }));
+    },
+    [fontFamilyId, customFontName, updateSelectionState],
+  );
 
   const updateActiveStates = useCallback(() => {
-    if (typeof window === "undefined") return;
-    try {
-      setActiveFormats({
-        bold: document.queryCommandState("bold"),
-        italic: document.queryCommandState("italic"),
-        underline: document.queryCommandState("underline"),
-        strikeThrough: document.queryCommandState("strikeThrough"),
-      });
+    if (typeof window === "undefined" || isRestoringSelectionRef.current) {
+      return;
+    }
+    const root = editorRef.current;
+    if (!root) return;
+    const saved = savedRangeRef.current;
+    const sel = window.getSelection();
+    const liveClamped =
+      sel && sel.rangeCount > 0 ? clampRangeToEditor(sel, root) : null;
+    if (liveClamped) {
+      savedRangeRef.current = liveClamped.cloneRange();
+      updateActiveStatesFromRange(liveClamped);
+    } else if (saved && rangeContainsLiveNodes(saved, root)) {
+      updateActiveStatesFromRange(saved);
+    }
+  }, [updateActiveStatesFromRange]);
 
-      const sel = window.getSelection();
+  const syncSelectionFromDocument = useCallback(() => {
+    if (typeof window === "undefined" || isRestoringSelectionRef.current) {
+      return;
+    }
+    const root = editorRef.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    const clamped =
+      sel && sel.rangeCount > 0 ? clampRangeToEditor(sel, root) : null;
+
+    if (clamped) {
+      savedRangeRef.current = clamped.cloneRange();
+      updateActiveStatesFromRange(clamped);
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      activeEl !== document.body &&
+      activeEl !== document.documentElement &&
+      !editorContainerRef.current?.contains(activeEl)
+    ) {
+      savedRangeRef.current = null;
+      updateActiveStatesFromRange(null);
+    }
+  }, [updateActiveStatesFromRange]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
       if (
-        sel &&
-        sel.rangeCount > 0 &&
-        editorRef.current?.contains(sel.anchorNode)
+        target &&
+        target !== document.documentElement &&
+        target !== document.body &&
+        !editorContainerRef.current?.contains(target)
       ) {
-        let node: Node | null = sel.anchorNode;
-        let inlineSize = "";
-        while (node && node !== editorRef.current) {
-          if (
-            node.nodeType === Node.ELEMENT_NODE &&
-            (node as HTMLElement).style?.fontSize
-          ) {
-            inlineSize = (node as HTMLElement).style.fontSize;
-            break;
-          }
-          node = node.parentNode;
-        }
-        const match = FONT_SIZES.find((f) => f.size === inlineSize);
-        setInlineFontSizeLabel(match ? match.label : null);
+        savedRangeRef.current = null;
+        setRawSelectionState((prev) => {
+          const base = createEmptySelectionState(editorSyncKey);
+          return prev.syncKey === editorSyncKey &&
+            !prev.hasSelection &&
+            !prev.inlineFontFamilyId &&
+            !prev.isMixedFont &&
+            !prev.inlineFontSizeLabel &&
+            !prev.customFontInputOpen
+            ? prev
+            : base;
+        });
       }
-    } catch {}
-  }, []);
+    };
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !editorContainerRef.current?.contains(target)
+      ) {
+        savedRangeRef.current = null;
+        setRawSelectionState((prev) => {
+          const base = createEmptySelectionState(editorSyncKey);
+          return prev.syncKey === editorSyncKey &&
+            !prev.hasSelection &&
+            !prev.inlineFontFamilyId &&
+            !prev.isMixedFont &&
+            !prev.inlineFontSizeLabel &&
+            !prev.customFontInputOpen
+            ? prev
+            : base;
+        });
+      }
+    };
+    document.addEventListener("selectionchange", syncSelectionFromDocument);
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("focusin", handleFocusIn);
+    return () => {
+      document.removeEventListener(
+        "selectionchange",
+        syncSelectionFromDocument,
+      );
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("focusin", handleFocusIn);
+    };
+  }, [syncSelectionFromDocument, editorSyncKey]);
 
   const emitChange = useCallback(() => {
     if (editorRef.current) {
@@ -3061,13 +3793,12 @@ const RichTextEditor = ({
       syncRuledSpanSnapping(editorRef.current, ruledRowPx);
       onChange(editorRef.current.innerHTML);
     }
-    updateActiveStates();
     saveCurrentSelection();
+    updateActiveStates();
   }, [onChange, updateActiveStates, saveCurrentSelection, ruledRowPx]);
 
   const executeCommand = (command: string, arg: string = "") => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     try {
       document.execCommand("styleWithCSS", false, "true");
     } catch {}
@@ -3075,25 +3806,152 @@ const RichTextEditor = ({
     emitChange();
   };
 
+  const applyInlineFontAndRestore = (
+    targetFontId: FontFamilyId,
+    cleanCustomName: string,
+    range: Range,
+  ) => {
+    const root = editorRef.current;
+    if (!root) return;
+    ensureGoogleFontsLoaded(
+      targetFontId,
+      targetFontId === "custom" ? cleanCustomName : undefined,
+    );
+    isRestoringSelectionRef.current = true;
+    try {
+      root.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      if (!sel) return;
+      const nextRange = applyInlineFontToSelection(
+        root,
+        sel,
+        range,
+        targetFontId,
+        cleanCustomName,
+      );
+      if (nextRange) {
+        savedRangeRef.current = nextRange.cloneRange();
+      }
+    } finally {
+      isRestoringSelectionRef.current = false;
+    }
+    syncChecklistBlockStyles(root);
+    syncRuledSpanSnapping(root, ruledRowPx);
+    onChange(root.innerHTML);
+    updateSelectionState({
+      hasSelection: true,
+      inlineFontFamilyId: targetFontId,
+      inlineCustomFontName: targetFontId === "custom" ? cleanCustomName : "",
+      isMixedFont: false,
+      customFontInputOpen: false,
+      customFontDraftOverride: null,
+    });
+  };
+
+  const handleFontFamilySelect = (nextFontId: FontFamilyId) => {
+    if (nextFontId === "custom") {
+      const savedRange = getSavedNonCollapsedRange();
+      const draftSeed = savedRange
+        ? inlineFontFamilyId === "custom"
+          ? inlineCustomFontName
+          : ""
+        : fontFamilyId === "custom"
+          ? customFontName
+          : "";
+      updateSelectionState({
+        customFontInputOpen: true,
+        customFontDraftOverride: draftSeed,
+      });
+      return;
+    }
+
+    const savedRange = getSavedNonCollapsedRange();
+    if (savedRange) {
+      applyInlineFontAndRestore(nextFontId, "", savedRange);
+      return;
+    }
+
+    updateSelectionState({
+      inlineFontFamilyId: null,
+      inlineCustomFontName: "",
+      isMixedFont: false,
+      customFontInputOpen: false,
+      customFontDraftOverride: null,
+    });
+    onFontFamilyChange(nextFontId);
+  };
+
+  const handleCommitCustomFont = () => {
+    const clean = sanitizeCustomFontName(customFontDraft);
+    const savedRange = getSavedNonCollapsedRange();
+
+    if (!clean) {
+      if (savedRange) {
+        updateSelectionState({
+          customFontInputOpen: false,
+          customFontDraftOverride: null,
+        });
+        restoreSavedSelection(true);
+      } else {
+        updateSelectionState({
+          customFontInputOpen: false,
+          customFontDraftOverride: null,
+        });
+        if (fontFamilyId === "custom") {
+          onFontFamilyChange("custom", "");
+        }
+      }
+      return;
+    }
+
+    ensureGoogleFontsLoaded("custom", clean);
+
+    if (savedRange) {
+      applyInlineFontAndRestore("custom", clean, savedRange);
+      return;
+    }
+
+    updateSelectionState({
+      inlineFontFamilyId: null,
+      inlineCustomFontName: "",
+      isMixedFont: false,
+      customFontInputOpen: false,
+      customFontDraftOverride: null,
+    });
+    onFontFamilyChange("custom", clean);
+  };
+
+  const handleCancelCustomFont = () => {
+    updateSelectionState({
+      customFontInputOpen: false,
+      customFontDraftOverride: null,
+    });
+    restoreSavedSelection(true);
+  };
+
   const handleFontSizeSelect = (label: string, sizeValue: string) => {
     const parsedPx = parseInt(sizeValue, 10);
-    editorRef.current?.focus({ preventScroll: true });
-    const sel = restoreSavedSelection();
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      setInlineFontSizeLabel(label);
-      try {
-        document.execCommand("styleWithCSS", false, "true");
-      } catch {}
-      document.execCommand("fontSize", false, "7");
-      editorRef.current
-        ?.querySelectorAll('font[size="7"], span[style*="xxx-large"]')
-        .forEach((el) => {
-          el.removeAttribute("size");
-          (el as HTMLElement).style.fontSize = sizeValue;
-        });
-      emitChange();
-    } else if (Number.isFinite(parsedPx)) {
-      setInlineFontSizeLabel(null);
+    const savedRange = getSavedNonCollapsedRange();
+    if (savedRange) {
+      const sel = restoreSavedSelection(true);
+      if (sel && sel.rangeCount > 0 && rangeHasSelectableText(sel.getRangeAt(0))) {
+        updateSelectionState({ inlineFontSizeLabel: label });
+        try {
+          document.execCommand("styleWithCSS", false, "true");
+        } catch {}
+        document.execCommand("fontSize", false, "7");
+        editorRef.current
+          ?.querySelectorAll('font[size="7"], span[style*="xxx-large"]')
+          .forEach((el) => {
+            el.removeAttribute("size");
+            (el as HTMLElement).style.fontSize = sizeValue;
+          });
+        emitChange();
+        return;
+      }
+    }
+    if (Number.isFinite(parsedPx)) {
+      updateSelectionState({ inlineFontSizeLabel: null });
       commitFontSizePx(parsedPx);
     }
   };
@@ -3106,8 +3964,7 @@ const RichTextEditor = ({
     command: "foreColor" | "hiliteColor",
     color: string,
   ) => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     try {
       document.execCommand("styleWithCSS", false, "true");
     } catch {}
@@ -3120,26 +3977,33 @@ const RichTextEditor = ({
   };
 
   const handleClearFormatting = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    const sel = restoreSavedSelection();
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      document.execCommand("removeFormat", false);
-      document.execCommand("formatBlock", false, "p");
-    } else if (editorRef.current) {
+    const savedRange = getSavedNonCollapsedRange();
+    if (savedRange) {
+      const sel = restoreSavedSelection(true);
+      if (sel && sel.rangeCount > 0 && rangeHasSelectableText(sel.getRangeAt(0))) {
+        document.execCommand("removeFormat", false);
+        document.execCommand("formatBlock", false, "p");
+        emitChange();
+        return;
+      }
+    }
+    if (editorRef.current) {
       const plainText = editorRef.current.innerText;
+      savedRangeRef.current = null;
       editorRef.current.innerHTML = plainText
         .split("\n")
         .map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`)
         .join("");
       commitFontSizePx(20);
-      setInlineFontSizeLabel(null);
+      setRawSelectionState(createEmptySelectionState(editorSyncKey));
+      onChange(editorRef.current.innerHTML);
     }
-    emitChange();
   };
 
   const handleTransformCase = (mode: "upper" | "lower" | "title") => {
-    editorRef.current?.focus({ preventScroll: true });
-    const sel = restoreSavedSelection();
+    const savedRange = getSavedNonCollapsedRange();
+    if (!savedRange) return;
+    const sel = restoreSavedSelection(true);
     if (!sel || sel.isCollapsed) return;
     const text = sel.toString();
     let transformed = text;
@@ -3156,8 +4020,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertChecklist = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    const sel = restoreSavedSelection();
+    const sel = restoreSavedSelection(true);
 
     if (sel && sel.rangeCount > 0) {
       const anchorEl =
@@ -3222,8 +4085,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertCallout = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     document.execCommand(
       "insertHTML",
       false,
@@ -3233,8 +4095,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertTwoColumns = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     document.execCommand(
       "insertHTML",
       false,
@@ -3244,8 +4105,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertCodeBlock = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     document.execCommand(
       "insertHTML",
       false,
@@ -3255,8 +4115,7 @@ const RichTextEditor = ({
   };
 
   const handleInsertTimestamp = () => {
-    editorRef.current?.focus({ preventScroll: true });
-    restoreSavedSelection();
+    restoreSavedSelection(true);
     const timeStr = format(new Date(), "h:mm a");
     document.execCommand(
       "insertHTML",
@@ -3301,8 +4160,7 @@ const RichTextEditor = ({
       return;
     }
 
-    editorRef.current?.focus({ preventScroll: true });
-    const sel = restoreSavedSelection();
+    const sel = restoreSavedSelection(true);
     const selectedText =
       sel && !sel.isCollapsed && sel.toString().trim()
         ? sel.toString()
@@ -3347,8 +4205,7 @@ const RichTextEditor = ({
       if (lastResult?.isFinal) {
         const transcript = lastResult[0].transcript.trim();
         if (transcript) {
-          editorRef.current?.focus({ preventScroll: true });
-          restoreSavedSelection();
+          restoreSavedSelection(true);
           document.execCommand("insertText", false, transcript + " ");
           emitChange();
         }
@@ -3410,6 +4267,11 @@ const RichTextEditor = ({
     emitChange();
   };
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+      return;
+    }
+
     const target = e.target as HTMLElement;
     const anchor = target.closest("a");
     if (anchor && anchor.href) {
@@ -3596,7 +4458,10 @@ const RichTextEditor = ({
         : "px-5 sm:px-10";
 
   return (
-    <div className="border border-line rounded-2xl bg-white shadow-soft focus-within:border-[#d990a8] transition-all flex flex-col">
+    <div
+      ref={editorContainerRef}
+      className="border border-line rounded-2xl bg-white shadow-soft focus-within:border-[#d990a8] transition-all flex flex-col"
+    >
       <div
         ref={sentinelRef}
         className="h-px w-full -mt-px pointer-events-none"
@@ -3605,7 +4470,18 @@ const RichTextEditor = ({
       {/* STICKY FORMATTING & MENU DOCK */}
       <div
         style={{ top: `${effectiveStickyTop}px` }}
-        className={`sticky z-20 transition-all duration-200 ${
+        onMouseDown={(e) => {
+          const tag = (e.target as HTMLElement).tagName;
+          if (
+            tag !== "INPUT" &&
+            tag !== "SELECT" &&
+            tag !== "OPTION" &&
+            tag !== "TEXTAREA"
+          ) {
+            e.preventDefault();
+          }
+        }}
+        className={`sticky z-20 select-none transition-all duration-200 ${
           isToolbarPinned
             ? "bg-[#fcf9fa]/95 backdrop-blur-md shadow-[0_10px_28px_-12px_rgba(165,95,120,0.3)] border-b border-[#d990a8]/45 rounded-b-xl"
             : "bg-[#fcf9fa] rounded-t-2xl"
@@ -3620,12 +4496,6 @@ const RichTextEditor = ({
             ? "border-b border-line"
             : ""
         }`}
-        onMouseDown={(e) => {
-          const tag = (e.target as HTMLElement).tagName;
-          if (tag !== "INPUT" && tag !== "SELECT" && tag !== "OPTION") {
-            e.preventDefault();
-          }
-        }}
       >
         <div className="flex flex-wrap items-center gap-1">
           <button
@@ -4045,54 +4915,93 @@ const RichTextEditor = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 bg-[#fcf9fa] border border-line rounded-lg px-2 py-0.5">
+          <div
+            className={`flex items-center gap-1 bg-[#fcf9fa] border rounded-lg px-2 py-0.5 transition-colors ${
+              hasTextSelection ? "border-[#d990a8]" : "border-line"
+            }`}
+            title={
+              hasTextSelection
+                ? "Applies font only to the selected text"
+                : "Applies font to the whole journal entry"
+            }
+          >
             <span className="text-[10px] font-bold text-muted">Font:</span>
+            {hasTextSelection && (
+              <span className="text-[9px] font-extrabold uppercase tracking-wide px-1 py-0 rounded bg-[#fff0f3] text-[#a55f78] border border-[#f4c2c2]">
+                Selection
+              </span>
+            )}
             <select
               aria-label="Font Family"
-              value={fontFamilyId}
-              onChange={(e) =>
-                onFontFamilyChange(e.target.value as FontFamilyId)
-              }
+              value={selectedFontFamilyValue}
+              onMouseDown={saveCurrentSelection}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                if (nextVal === "__mixed__") return;
+                handleFontFamilySelect(nextVal as FontFamilyId);
+              }}
               className="bg-transparent border-0 outline-none text-[11px] font-bold text-ink cursor-pointer"
             >
+              {isMixedInlineFont && (
+                <option value="__mixed__" className="bg-white text-ink">
+                  Mixed fonts...
+                </option>
+              )}
               {FONT_FAMILIES.map((f) => (
                 <option key={f.id} value={f.id} className="bg-white text-ink">
-                  {f.label}
+                  {f.id === "custom" && activeCustomFontLabel
+                    ? `Custom (${activeCustomFontLabel})`
+                    : f.label}
                 </option>
               ))}
             </select>
           </div>
 
-          {fontFamilyId === "custom" && (
+          {showCustomFontInput && (
             <div className="flex items-center gap-1 bg-[#fcf9fa] border border-[#d990a8] rounded-lg px-2 py-0.5">
               <input
+                ref={customFontInputRef}
                 type="text"
                 value={customFontDraft}
-                onChange={(e) => setCustomFontDraftOverride(e.target.value)}
+                onChange={(e) =>
+                  updateSelectionState({
+                    customFontDraftOverride: e.target.value,
+                  })
+                }
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    onCustomFontNameChange(customFontDraft);
-                    setCustomFontDraftOverride(null);
+                    handleCommitCustomFont();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    handleCancelCustomFont();
                   }
                 }}
-                onBlur={() => {
-                  onCustomFontNameChange(customFontDraft);
-                  setCustomFontDraftOverride(null);
-                }}
-                placeholder="Google Font (e.g. Playfair Display)"
-                className="bg-transparent outline-none text-[11px] font-bold text-ink w-40"
+                placeholder={
+                  hasTextSelection
+                    ? "Font for selection (e.g. Playfair Display)"
+                    : "Google Font (e.g. Playfair Display)"
+                }
+                className="bg-transparent outline-none text-[11px] font-bold text-ink w-44 select-text"
               />
               <button
                 type="button"
-                onClick={() => {
-                  onCustomFontNameChange(customFontDraft);
-                  setCustomFontDraftOverride(null);
-                }}
+                onClick={handleCommitCustomFont}
                 className="px-1.5 py-0.5 rounded bg-[#a55f78] text-white text-[10px] font-bold cursor-pointer"
               >
                 Apply
               </button>
+              {customFontInputOpen && (
+                <button
+                  type="button"
+                  onClick={handleCancelCustomFont}
+                  aria-label="Cancel custom font"
+                  title="Cancel"
+                  className="p-0.5 rounded text-muted hover:text-ink cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
           )}
 
@@ -4176,14 +5085,14 @@ const RichTextEditor = ({
             value={findText}
             onChange={(e) => setFindText(e.target.value)}
             placeholder="Find word or phrase..."
-            className="px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8] select-text"
           />
           <input
             type="text"
             value={replaceText}
             onChange={(e) => setReplaceText(e.target.value)}
             placeholder="Replace with..."
-            className="px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8] select-text"
           />
           <button
             type="button"
@@ -4214,7 +5123,7 @@ const RichTextEditor = ({
               if (linkError) setLinkError("");
             }}
             placeholder="Paste URL (https://...)"
-            className="flex-1 min-w-50 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="flex-1 min-w-50 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8] select-text"
             autoFocus
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -4258,20 +5167,13 @@ const RichTextEditor = ({
         spellCheck={false}
         onClick={handleEditorClick}
         onPaste={handleEditorPaste}
-        onMouseUp={() => {
-          saveCurrentSelection();
-          updateActiveStates();
-        }}
-        onKeyUp={() => {
-          saveCurrentSelection();
-          updateActiveStates();
-        }}
+        onMouseUp={syncSelectionFromDocument}
+        onKeyUp={syncSelectionFromDocument}
         onInput={(e) => {
           syncChecklistBlockStyles(e.currentTarget);
           syncRuledSpanSnapping(e.currentTarget, ruledRowPx);
           onChange(e.currentTarget.innerHTML);
-          saveCurrentSelection();
-          updateActiveStates();
+          syncSelectionFromDocument();
         }}
         aria-label={placeholder}
         data-placeholder={placeholder}
@@ -5046,6 +5948,7 @@ export default function JournalPage() {
       setReaderProgress(0);
       setIsComposing(false);
       setIsZenMode(false);
+      ensureFontsForHtml(note.content || "");
       setReadingNote(note);
       if (!options?.skipHistory) {
         syncBrowserHistory(
@@ -5375,6 +6278,7 @@ export default function JournalPage() {
             entryPrefs.fontFamilyId,
             entryPrefs.customFontName,
           );
+          ensureFontsForHtml(n.content || "");
         });
         if (!hasHydratedUrlEntryRef.current && typeof window !== "undefined") {
           hasHydratedUrlEntryRef.current = true;
@@ -5495,6 +6399,7 @@ export default function JournalPage() {
           entryPrefs.fontFamilyId,
           entryPrefs.customFontName,
         );
+        ensureFontsForHtml(n.content || "");
       });
       loadedOffsetRef.current = startOffset + rows.length;
       setNotes((prev) => {
@@ -7330,13 +8235,14 @@ export default function JournalPage() {
                   updateStylePreference({ paperStyle: p })
                 }
                 fontFamilyId={fontFamilyId}
-                onFontFamilyChange={(id) =>
-                  updateStylePreference({ fontFamilyId: id })
+                onFontFamilyChange={(id, customName) =>
+                  updateStylePreference(
+                    customName !== undefined
+                      ? { fontFamilyId: id, customFontName: customName }
+                      : { fontFamilyId: id },
+                  )
                 }
                 customFontName={customFontName}
-                onCustomFontNameChange={(name) =>
-                  updateStylePreference({ customFontName: name })
-                }
                 fontSizePx={fontSizePx}
                 onFontSizePxChange={(size) =>
                   updateStylePreference({ fontSizePx: size })
