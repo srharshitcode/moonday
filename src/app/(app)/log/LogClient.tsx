@@ -47,6 +47,151 @@ import {
 const LOCAL_NOTES_KEY = "moonday_partner_notes";
 const LOCAL_ACTIVITY_KEY = "moonday_activity_entries";
 const LOCAL_INTIMACY_KEY = "moonday_intimacy_entries";
+const LOCAL_PENDING_SIDE_KEY = "moonday_pending_side_syncs";
+
+interface SideSyncResult {
+  ok: boolean;
+  offline?: boolean;
+  error?: string;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.includes(":") && !/^[^/\s]+:\d+/.test(trimmed)
+      ? ""
+      : `https://${trimmed}`;
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizePastedHtml(dirty: string): string {
+  if (!dirty) return "";
+  if (typeof DOMParser === "undefined") {
+    return escapeHtml(stripHtmlToPlainText(dirty));
+  }
+  const doc = new DOMParser().parseFromString(dirty, "text/html");
+  doc.body
+    .querySelectorAll("script, style, meta, link, iframe, object, embed")
+    .forEach((n) => n.remove());
+  doc.body.querySelectorAll<HTMLElement>("*").forEach((el) => {
+    Array.from(el.attributes).forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on")) {
+        el.removeAttribute(attr.name);
+      } else if (name === "href" || name === "src") {
+        const val = attr.value.trim();
+        if (/^(javascript|vbscript|data):/i.test(val)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    });
+    el.style.removeProperty("background");
+    el.style.removeProperty("background-color");
+    if (!el.getAttribute("style")?.trim()) {
+      el.removeAttribute("style");
+    }
+  });
+  return doc.body.innerHTML;
+}
+
+function parseValidDateParam(raw: string | null): string | null {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const parsed = parseISO(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return format(parsed, "yyyy-MM-dd") === raw ? raw : null;
+}
+
+function splitCsvRespectingQuotes(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < input.length) {
+        current += ch + input[i + 1];
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ",") {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts;
+}
+
+function setSidePending(
+  userId: string,
+  table: "husband_notes" | "activity_entries" | "intimacy_entries",
+  dateStr: string,
+  pending: boolean,
+) {
+  if (typeof window === "undefined" || !userId || !dateStr) return;
+  try {
+    const key = `${LOCAL_PENDING_SIDE_KEY}_${userId}`;
+    const existing: Record<string, boolean> = JSON.parse(
+      localStorage.getItem(key) || "{}",
+    );
+    const itemKey = `${table}:${dateStr}`;
+    if (pending) {
+      existing[itemKey] = true;
+    } else {
+      delete existing[itemKey];
+    }
+    localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isSidePending(
+  userId: string,
+  table: "husband_notes" | "activity_entries" | "intimacy_entries",
+  dateStr: string,
+): boolean {
+  if (typeof window === "undefined" || !userId || !dateStr) return false;
+  try {
+    const key = `${LOCAL_PENDING_SIDE_KEY}_${userId}`;
+    const existing: Record<string, boolean> = JSON.parse(
+      localStorage.getItem(key) || "{}",
+    );
+    return Boolean(existing[`${table}:${dateStr}`]);
+  } catch {
+    return false;
+  }
+}
 
 interface LocalActivityRecord {
   activities: string[];
@@ -145,8 +290,20 @@ function parseStringArray(val: unknown, depth = 0): string[] {
     ) {
       try {
         const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed) || typeof parsed === "string") {
+        if (Array.isArray(parsed)) {
           parseStringArray(parsed, depth + 1).forEach((x) => collected.push(x));
+          return;
+        }
+        if (typeof parsed === "string") {
+          const inner = parsed.trim();
+          if (inner.startsWith("[") || inner.startsWith("{")) {
+            parseStringArray(inner, depth + 1).forEach((x) =>
+              collected.push(x),
+            );
+            return;
+          }
+          const cleaned = cleanArrayToken(inner);
+          if (cleaned) collected.push(cleaned);
           return;
         }
       } catch {
@@ -183,7 +340,12 @@ function parseStringArray(val: unknown, depth = 0): string[] {
     }
     const unwrapped = trimmed.replace(/^[\[{]+|[\]}]+$/g, "").trim();
     if (!unwrapped) return [];
-    unwrapped.split(",").forEach((part) => pushToken(part));
+    const quoteCount = (unwrapped.match(/"/g) || []).length;
+    const parts =
+      quoteCount % 2 === 0
+        ? splitCsvRespectingQuotes(unwrapped)
+        : unwrapped.split(",");
+    parts.forEach((part) => pushToken(part));
   }
   const seen = new Set<string>();
   const deduped: string[] = [];
@@ -239,20 +401,173 @@ function parseCravingItems(html: string): string[] {
   return items;
 }
 function appendItemToRichHtml(currentHtml: string, item: string): string {
-  if (!stripHtmlToPlainText(currentHtml)) {
-    return item;
+  const plain = stripHtmlToPlainText(currentHtml);
+  const safeItem = escapeHtml(item);
+  if (!plain) {
+    return safeItem;
   }
-  const trimmed = currentHtml.trim();
-  if (/(<\/(?:p|div|span)>)$/i.test(trimmed)) {
-    return trimmed.replace(/(<\/(?:p|div|span)>)$/i, `, ${item}$1`);
+  if (typeof DOMParser === "undefined") {
+    const addition = /,\s+$/.test(currentHtml)
+      ? safeItem
+      : /,\s*$/.test(currentHtml)
+        ? ` ${safeItem}`
+        : `, ${safeItem}`;
+    return `${currentHtml.trim()}${addition}`;
   }
-  return `${trimmed}, ${item}`;
+  const doc = new DOMParser().parseFromString(currentHtml, "text/html");
+  const rawTail = doc.body.textContent || "";
+  const exactAddition = /,\s+$/.test(rawTail)
+    ? item
+    : /,\s*$/.test(rawTail)
+      ? ` ${item}`
+      : `, ${item}`;
+  const target = doc.body.lastElementChild;
+  if (
+    target &&
+    (target.tagName === "P" || target.tagName === "DIV") &&
+    !target.getAttribute("style")?.trim() &&
+    stripHtmlToPlainText(target.innerHTML)
+  ) {
+    target.appendChild(doc.createTextNode(exactAddition));
+  } else {
+    doc.body.appendChild(doc.createTextNode(exactAddition));
+  }
+  return doc.body.innerHTML;
 }
+
 function removeItemFromCravingHtml(currentHtml: string, item: string): string {
-  const remaining = parseCravingItems(currentHtml).filter(
-    (entry) => entry.toLowerCase() !== item.toLowerCase(),
-  );
-  return remaining.join(", ");
+  const targetLower = item.trim().toLowerCase();
+  if (!targetLower) return currentHtml;
+  if (typeof DOMParser === "undefined") {
+    const remaining = parseCravingItems(currentHtml).filter(
+      (entry) => entry.toLowerCase() !== targetLower,
+    );
+    return escapeHtml(remaining.join(", "));
+  }
+  const doc = new DOMParser().parseFromString(currentHtml, "text/html");
+  const normalizeTextSeparators = () => {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    let curr = walker.nextNode();
+    while (curr) {
+      nodes.push(curr as Text);
+      curr = walker.nextNode();
+    }
+    const nonEmpty = nodes.filter((n) => (n.nodeValue || "").length > 0);
+    // Remove leading/trailing stray commas at the whole-field level
+    for (const n of nonEmpty) {
+      const cleaned = (n.nodeValue || "")
+        .replace(/,\s*,+/g, ", ")
+        .replace(/[ \t]{2,}/g, " ");
+      if (cleaned !== n.nodeValue) n.nodeValue = cleaned;
+    }
+    const live = Array.from(doc.body.childNodes);
+    while (live.length > 0) {
+      const first = doc.body.firstChild;
+      if (first?.nodeType === Node.TEXT_NODE) {
+        const next = (first.nodeValue || "").replace(/^[\s,]+/, "");
+        if (next === first.nodeValue) break;
+        first.nodeValue = next;
+        if (next === "") {
+          first.remove();
+          live.shift();
+          continue;
+        }
+      }
+      break;
+    }
+    while (doc.body.lastChild) {
+      const last = doc.body.lastChild;
+      if (last.nodeType === Node.TEXT_NODE) {
+        const next = (last.nodeValue || "").replace(/[\s,]+$/, "");
+        if (next === last.nodeValue) break;
+        last.nodeValue = next;
+        if (next === "") {
+          last.remove();
+          continue;
+        }
+      }
+      break;
+    }
+  };
+
+  // Match item across text segments bounded by commas or newlines while preserving surrounding tags
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const segments: Array<{
+    node: Text;
+    start: number;
+    end: number;
+    text: string;
+  }> = [];
+  let flatText = "";
+  let node = walker.nextNode();
+  while (node) {
+    const t = node as Text;
+    const val = t.nodeValue || "";
+    if (val.length > 0) {
+      segments.push({ node: t, start: flatText.length, end: flatText.length + val.length, text: val });
+      flatText += val;
+    }
+    node = walker.nextNode();
+  }
+
+  const removeRange = (absStart: number, absEnd: number) => {
+    for (const seg of segments) {
+      if (seg.end <= absStart || seg.start >= absEnd) continue;
+      const localStart = Math.max(0, absStart - seg.start);
+      const localEnd = Math.min(seg.text.length, absEnd - seg.start);
+      const v = seg.node.nodeValue || "";
+      const offsetDiff = seg.text.length - v.length;
+      const s = Math.max(0, localStart - offsetDiff);
+      const e = Math.max(s, localEnd - offsetDiff);
+      seg.node.nodeValue = v.slice(0, s) + v.slice(e);
+    }
+  };
+
+  // Split flat text into comma/newline tokens keeping their exact offsets
+  const tokenRegex = /[^,\n]+/g;
+  const toRemove: Array<[number, number]> = [];
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(flatText)) !== null) {
+    const rawToken = match[0];
+    if (rawToken.trim().toLowerCase() === targetLower) {
+      let rs = match.index;
+      let re = match.index + rawToken.length;
+      const before = flatText.slice(0, rs);
+      const after = flatText.slice(re);
+      const leadMatch = before.match(/[ \t]*,[ \t]*$/);
+      const trailMatch = after.match(/^[ \t]*,[ \t]*/);
+      if (leadMatch && trailMatch) {
+        // Middle item: drop the leading comma (and spaces) so the trailing ", " remains cleanly
+        rs -= leadMatch[0].length;
+      } else if (trailMatch) {
+        re += trailMatch[0].length;
+      } else if (leadMatch) {
+        rs -= leadMatch[0].length;
+      }
+      toRemove.push([rs, re]);
+    }
+  }
+  for (let i = toRemove.length - 1; i >= 0; i--) {
+    removeRange(toRemove[i][0], toRemove[i][1]);
+  }
+
+  // Prune inline elements left completely empty by the removal
+  doc.body
+    .querySelectorAll("b, strong, i, em, u, span, a, font")
+    .forEach((el) => {
+      if (!el.textContent?.trim() && !el.querySelector("br")) {
+        el.remove();
+      }
+    });
+  // Clean stray separators directly inside block children too
+  doc.body.querySelectorAll("p, div").forEach((block) => {
+    if (!stripHtmlToPlainText(block.innerHTML)) {
+      block.remove();
+    }
+  });
+  normalizeTextSeparators();
+  return stripHtmlToPlainText(doc.body.innerHTML) ? doc.body.innerHTML : "";
 }
 
 function saveLocalPartnerNote(
@@ -1126,6 +1441,37 @@ const Chip = ({
   </button>
 );
 
+function rangeContainsLiveNodes(range: Range, root: HTMLElement): boolean {
+  return root.contains(range.startContainer) && root.contains(range.endContainer);
+}
+
+function clampRangeToEditor(sel: Selection, root: HTMLElement): Range | null {
+  if (sel.rangeCount === 0) return null;
+  const raw = sel.getRangeAt(0);
+  const anchorNode = sel.anchorNode;
+  const focusNode = sel.focusNode;
+  if (!anchorNode || !root.contains(anchorNode)) return null;
+  if (focusNode && root.contains(focusNode)) {
+    return raw.cloneRange();
+  }
+  if (!focusNode) return null;
+  try {
+    const pos = root.compareDocumentPosition(focusNode);
+    const clamped = document.createRange();
+    if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
+      clamped.setStart(root, 0);
+      clamped.setEnd(anchorNode, sel.anchorOffset);
+      return clamped;
+    }
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING) {
+      clamped.setStart(anchorNode, sel.anchorOffset);
+      clamped.setEnd(root, root.childNodes.length);
+      return clamped;
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Rich Text Editor with Precise Dynamic Font Sizing (Highlights selection OR dictates upcoming text)
  */
@@ -1140,10 +1486,14 @@ const RichTextEditor = ({
   placeholder?: string;
   minHeightClass?: string;
 }) => {
+  const editorContainerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
+  const isRestoringSelectionRef = useRef(false);
+  const lastEmittedHtmlRef = useRef<string>(value || "");
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
+  const [linkError, setLinkError] = useState("");
   const [activeFormats, setActiveFormats] = useState({
     bold: false,
     italic: false,
@@ -1153,161 +1503,323 @@ const RichTextEditor = ({
     useState("Normal (Default)");
 
   useEffect(() => {
-    if (editorRef.current && editorRef.current.innerHTML !== value) {
-      if (value === "" || !editorRef.current.contains(document.activeElement)) {
-        editorRef.current.innerHTML = value || "";
-      }
+    if (!editorRef.current) return;
+    if (
+      editorRef.current.innerHTML !== value &&
+      (value !== lastEmittedHtmlRef.current || value === "")
+    ) {
+      savedRangeRef.current = null;
+      editorRef.current.innerHTML = value || "";
+      lastEmittedHtmlRef.current = value || "";
     }
   }, [value]);
 
-  const updateActiveStates = () => {
-    if (typeof window === "undefined") return;
-    setActiveFormats({
-      bold: document.queryCommandState("bold"),
-      italic: document.queryCommandState("italic"),
-      underline: document.queryCommandState("underline"),
-    });
-  };
+  const emitEditorHtml = useCallback(
+    (html: string) => {
+      lastEmittedHtmlRef.current = html;
+      onChange(html);
+    },
+    [onChange],
+  );
 
-  const saveCurrentSelection = () => {
-    const sel = window.getSelection();
-    if (
-      sel &&
-      sel.rangeCount > 0 &&
-      editorRef.current?.contains(sel.anchorNode)
-    ) {
-      savedRangeRef.current = sel.getRangeAt(0);
+  const updateActiveStatesFromRange = useCallback((range: Range | null) => {
+    if (typeof window === "undefined") return;
+    const root = editorRef.current;
+    if (!root || !range || !rangeContainsLiveNodes(range, root)) return;
+    try {
+      const nextBold = document.queryCommandState("bold");
+      const nextItalic = document.queryCommandState("italic");
+      const nextUnderline = document.queryCommandState("underline");
+      setActiveFormats((prev) =>
+        prev.bold === nextBold &&
+        prev.italic === nextItalic &&
+        prev.underline === nextUnderline
+          ? prev
+          : {
+              bold: nextBold,
+              italic: nextItalic,
+              underline: nextUnderline,
+            },
+      );
+    } catch {}
+
+    let node: Node | null = range.startContainer;
+    let inlineSize = "";
+    while (node && node !== root) {
+      if (
+        node.nodeType === Node.ELEMENT_NODE &&
+        (node as HTMLElement).style?.fontSize
+      ) {
+        inlineSize = (node as HTMLElement).style.fontSize;
+        break;
+      }
+      node = node.parentNode;
     }
-  };
+    const match = FONT_SIZES.find((f) => f.size === inlineSize);
+    setSelectedFontSizeLabel(match ? match.label : "Normal (Default)");
+  }, []);
+
+  const saveCurrentSelection = useCallback(() => {
+    if (typeof window === "undefined" || isRestoringSelectionRef.current) {
+      return;
+    }
+    const root = editorRef.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const clamped = clampRangeToEditor(sel, root);
+    if (!clamped) return;
+    savedRangeRef.current = clamped.cloneRange();
+  }, []);
+
+  const restoreSavedSelection = useCallback(
+    (focusEditor = false): Selection | null => {
+      if (typeof window === "undefined") return null;
+      const root = editorRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel) return sel;
+      const saved = savedRangeRef.current;
+      const snapshot =
+        saved && rangeContainsLiveNodes(saved, root)
+          ? saved.cloneRange()
+          : saved && ((savedRangeRef.current = null), null);
+
+      isRestoringSelectionRef.current = true;
+      try {
+        if (focusEditor) {
+          root.focus({ preventScroll: true });
+        }
+        if (snapshot && rangeContainsLiveNodes(snapshot, root)) {
+          sel.removeAllRanges();
+          sel.addRange(snapshot);
+        }
+      } catch {
+      } finally {
+        isRestoringSelectionRef.current = false;
+      }
+      return sel;
+    },
+    [],
+  );
+
+  const syncSelectionFromDocument = useCallback(() => {
+    if (typeof window === "undefined" || isRestoringSelectionRef.current) {
+      return;
+    }
+    const root = editorRef.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    const clamped =
+      sel && sel.rangeCount > 0 ? clampRangeToEditor(sel, root) : null;
+    if (clamped) {
+      savedRangeRef.current = clamped.cloneRange();
+      updateActiveStatesFromRange(clamped);
+      return;
+    }
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      activeEl !== document.body &&
+      activeEl !== document.documentElement &&
+      !editorContainerRef.current?.contains(activeEl)
+    ) {
+      savedRangeRef.current = null;
+    }
+  }, [updateActiveStatesFromRange]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        target !== document.documentElement &&
+        target !== document.body &&
+        !editorContainerRef.current?.contains(target)
+      ) {
+        savedRangeRef.current = null;
+      }
+    };
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !editorContainerRef.current?.contains(target)
+      ) {
+        savedRangeRef.current = null;
+      }
+    };
+    document.addEventListener("selectionchange", syncSelectionFromDocument);
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("focusin", handleFocusIn);
+    return () => {
+      document.removeEventListener(
+        "selectionchange",
+        syncSelectionFromDocument,
+      );
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("focusin", handleFocusIn);
+    };
+  }, [syncSelectionFromDocument]);
 
   const executeCommand = (command: string, arg: string = "") => {
-    editorRef.current?.focus();
+    restoreSavedSelection(true);
+    try {
+      document.execCommand("styleWithCSS", false, "true");
+    } catch {}
     document.execCommand(command, false, arg);
     if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
+      emitEditorHtml(editorRef.current.innerHTML);
     }
-    updateActiveStates();
+    syncSelectionFromDocument();
   };
 
   const handleFontSizeSelect = (label: string, sizeValue: string) => {
+    const root = editorRef.current;
+    if (!root) return;
     setSelectedFontSizeLabel(label);
-    editorRef.current?.focus();
+    const sel = restoreSavedSelection(true);
 
-    const sel = window.getSelection();
-    if (sel && savedRangeRef.current) {
-      sel.removeAllRanges();
-      sel.addRange(savedRangeRef.current);
-    }
-
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      const span = document.createElement("span");
-      span.style.fontSize = sizeValue;
+    if (
+      sel &&
+      !sel.isCollapsed &&
+      sel.rangeCount > 0 &&
+      sel.getRangeAt(0).toString().length > 0
+    ) {
       try {
-        span.appendChild(range.extractContents());
-        range.insertNode(span);
-        sel.removeAllRanges();
-      } catch {
         document.execCommand("styleWithCSS", false, "true");
-        document.execCommand("fontSize", false, "7");
-        editorRef.current?.querySelectorAll('font[size="7"]').forEach((el) => {
-          el.removeAttribute("size");
-          (el as HTMLElement).style.fontSize = sizeValue;
-        });
+      } catch {}
+      document.execCommand("fontSize", false, "7");
+      const matched = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'font[size="7"], span[style*="xxx-large"]',
+        ),
+      );
+      matched.forEach((el) => {
+        el.removeAttribute("size");
+        el.style.fontSize = sizeValue;
+      });
+      if (matched.length > 0 && sel) {
+        try {
+          const nextRange = document.createRange();
+          nextRange.setStartBefore(matched[0]);
+          nextRange.setEndAfter(matched[matched.length - 1]);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+          savedRangeRef.current = nextRange.cloneRange();
+        } catch {}
       }
     } else {
       const span = document.createElement("span");
       span.style.fontSize = sizeValue;
-      span.innerHTML = "&#8203;";
-      if (sel && sel.rangeCount > 0) {
+      const zwsp = document.createTextNode("\u200B");
+      span.appendChild(zwsp);
+      if (sel && sel.rangeCount > 0 && rangeContainsLiveNodes(sel.getRangeAt(0), root)) {
         const range = sel.getRangeAt(0);
         range.insertNode(span);
-        range.setStart(span.firstChild!, 1);
-        range.setEnd(span.firstChild!, 1);
+        const caret = document.createRange();
+        caret.setStart(zwsp, 1);
+        caret.setEnd(zwsp, 1);
         sel.removeAllRanges();
-        sel.addRange(range);
-      } else if (editorRef.current) {
-        editorRef.current.appendChild(span);
+        sel.addRange(caret);
+        savedRangeRef.current = caret.cloneRange();
+      } else {
+        root.appendChild(span);
       }
     }
 
-    if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
-    }
-    updateActiveStates();
+    emitEditorHtml(root.innerHTML);
   };
 
   const handleClearFormatting = () => {
-    editorRef.current?.focus();
-    const sel = window.getSelection();
-    if (sel && savedRangeRef.current) {
-      sel.removeAllRanges();
-      sel.addRange(savedRangeRef.current);
-    }
+    const root = editorRef.current;
+    if (!root) return;
+    const sel = restoreSavedSelection(true);
 
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+    if (
+      sel &&
+      !sel.isCollapsed &&
+      sel.rangeCount > 0 &&
+      sel.getRangeAt(0).toString().length > 0
+    ) {
       document.execCommand("removeFormat", false);
-    } else if (editorRef.current) {
-      const plainText = editorRef.current.innerText;
-      editorRef.current.innerHTML = plainText;
+    } else {
+      const plain = root.innerText;
+      savedRangeRef.current = null;
+      root.innerHTML = plain
+        .split("\n")
+        .map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`)
+        .join("");
       setSelectedFontSizeLabel("Normal (Default)");
     }
-    if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
-    }
-    updateActiveStates();
+    emitEditorHtml(root.innerHTML);
+    syncSelectionFromDocument();
   };
 
   const handleColorChange = (
     command: "foreColor" | "hiliteColor",
     color: string,
   ) => {
-    editorRef.current?.focus();
-    const sel = window.getSelection();
-    if (sel && savedRangeRef.current) {
-      sel.removeAllRanges();
-      sel.addRange(savedRangeRef.current);
-    }
-
-    document.execCommand("styleWithCSS", false, "true");
+    restoreSavedSelection(true);
+    try {
+      document.execCommand("styleWithCSS", false, "true");
+    } catch {}
     document.execCommand(command, false, color);
 
     if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
+      emitEditorHtml(editorRef.current.innerHTML);
     }
-    updateActiveStates();
+    saveCurrentSelection();
   };
 
   const handleInsertLink = (e: React.MouseEvent | React.FormEvent) => {
     e.preventDefault();
-    let url = linkUrl.trim();
-    if (url) {
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        url = `https://${url}`;
-      }
-      editorRef.current?.focus();
-      const sel = window.getSelection();
-      if (sel && savedRangeRef.current) {
-        sel.removeAllRanges();
-        sel.addRange(savedRangeRef.current);
-      }
-      const selectedText =
-        sel && !sel.isCollapsed && sel.toString().trim() ? sel.toString() : url;
-
-      const linkHTML = `<a href="${url}" target="_blank" rel="noopener noreferrer" title="Opens: ${url}" style="color: #2563eb; text-decoration: underline; cursor: pointer;">${selectedText}</a>`;
-      document.execCommand("insertHTML", false, linkHTML);
-
-      if (editorRef.current) {
-        onChange(editorRef.current.innerHTML);
-      }
-      updateActiveStates();
-      setLinkUrl("");
-      setShowLinkInput(false);
-      savedRangeRef.current = null;
+    const safeUrl = sanitizeHttpUrl(linkUrl);
+    if (!safeUrl) {
+      setLinkError("Enter a valid http:// or https:// web address.");
+      return;
     }
+
+    const sel = restoreSavedSelection(true);
+    const selectedText =
+      sel && !sel.isCollapsed && sel.toString().trim()
+        ? sel.toString()
+        : safeUrl;
+
+    const escapedHref = escapeHtml(safeUrl);
+    const escapedLabel = escapeHtml(selectedText);
+    const linkHTML = `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer" title="Opens: ${escapedHref}" style="color: #2563eb; text-decoration: underline; cursor: pointer;">${escapedLabel}</a>`;
+    document.execCommand("insertHTML", false, linkHTML);
+
+    if (editorRef.current) {
+      emitEditorHtml(editorRef.current.innerHTML);
+    }
+    syncSelectionFromDocument();
+    setLinkUrl("");
+    setLinkError("");
+    setShowLinkInput(false);
+    savedRangeRef.current = null;
+  };
+
+  const handleEditorPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const htmlData = e.clipboardData.getData("text/html");
+    if (!htmlData) return;
+    e.preventDefault();
+    const cleaned = sanitizePastedHtml(htmlData);
+    document.execCommand("insertHTML", false, cleaned);
+    if (editorRef.current) {
+      emitEditorHtml(editorRef.current.innerHTML);
+    }
+    syncSelectionFromDocument();
   };
 
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+      return;
+    }
     const target = e.target as HTMLElement;
     const anchor = target.closest("a");
     if (anchor && anchor.href) {
@@ -1327,13 +1839,19 @@ const RichTextEditor = ({
   }, [plainText]);
 
   return (
-    <div className="border border-line rounded-xl bg-white overflow-hidden shadow-2xs focus-within:border-[#d990a8] transition-colors flex flex-col">
+    <div
+      ref={editorContainerRef}
+      className="border border-line rounded-xl bg-white overflow-hidden shadow-2xs focus-within:border-[#d990a8] transition-colors flex flex-col"
+    >
       <div
-        className="flex flex-wrap items-center gap-1.5 bg-[#fcf9fa] border-b border-line px-3 py-2 text-slate-700"
+        className="flex flex-wrap items-center gap-1.5 bg-[#fcf9fa] border-b border-line px-3 py-2 text-slate-700 select-none"
         onMouseDown={(e) => {
+          const tag = (e.target as HTMLElement).tagName;
           if (
-            (e.target as HTMLElement).tagName !== "INPUT" &&
-            (e.target as HTMLElement).tagName !== "SELECT"
+            tag !== "INPUT" &&
+            tag !== "SELECT" &&
+            tag !== "OPTION" &&
+            tag !== "TEXTAREA"
           ) {
             e.preventDefault();
           }
@@ -1421,6 +1939,7 @@ const RichTextEditor = ({
                 (e.target as HTMLInputElement).value,
               )
             }
+            onChange={(e) => handleColorChange("foreColor", e.target.value)}
             defaultValue="#1E171B"
             className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
           />
@@ -1438,6 +1957,7 @@ const RichTextEditor = ({
                 (e.target as HTMLInputElement).value,
               )
             }
+            onChange={(e) => handleColorChange("hiliteColor", e.target.value)}
             defaultValue="#FFF0F3"
             className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
           />
@@ -1449,6 +1969,7 @@ const RichTextEditor = ({
           type="button"
           onClick={() => {
             if (!showLinkInput) saveCurrentSelection();
+            setLinkError("");
             setShowLinkInput((prev) => !prev);
           }}
           title="Insert Link"
@@ -1467,13 +1988,23 @@ const RichTextEditor = ({
       </div>
 
       {showLinkInput && (
-        <div className="flex items-center gap-2 p-2.5 bg-slate-50 border-b border-line text-xs">
+        <div
+          className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-50 border-b border-line text-xs select-none"
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).tagName !== "INPUT") {
+              e.preventDefault();
+            }
+          }}
+        >
           <input
             type="url"
             value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
+            onChange={(e) => {
+              setLinkUrl(e.target.value);
+              if (linkError) setLinkError("");
+            }}
             placeholder="Paste URL (https://google.com)"
-            className="flex-1 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8]"
+            className="flex-1 min-w-44 px-3 py-1.5 bg-white border border-line rounded-lg text-xs text-ink outline-none focus:border-[#d990a8] select-text"
             autoFocus
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -1493,12 +2024,18 @@ const RichTextEditor = ({
             type="button"
             onClick={() => {
               setShowLinkInput(false);
+              setLinkError("");
               savedRangeRef.current = null;
             }}
             className="px-2.5 py-1.5 bg-slate-200 text-slate-700 rounded-lg font-bold text-xs cursor-pointer"
           >
             Cancel
           </button>
+          {linkError && (
+            <span className="w-full text-[11px] font-semibold text-rose-500">
+              {linkError}
+            </span>
+          )}
         </div>
       )}
 
@@ -1513,17 +2050,12 @@ const RichTextEditor = ({
           contentEditable
           spellCheck={false}
           onClick={handleEditorClick}
-          onMouseUp={() => {
-            saveCurrentSelection();
-            updateActiveStates();
-          }}
-          onKeyUp={() => {
-            saveCurrentSelection();
-            updateActiveStates();
-          }}
+          onPaste={handleEditorPaste}
+          onMouseUp={syncSelectionFromDocument}
+          onKeyUp={syncSelectionFromDocument}
           onInput={(e) => {
-            onChange(e.currentTarget.innerHTML);
-            updateActiveStates();
+            emitEditorHtml(e.currentTarget.innerHTML);
+            syncSelectionFromDocument();
           }}
           aria-label={placeholder}
           style={{ fontSize: "18px" }}
@@ -1560,6 +2092,15 @@ export default function LogPage() {
   const draftCreatedAtRef = useRef<string | null>(null);
   const userEditedRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  const selectedDateRef = useRef("");
+  const pendingTargetDateRef = useRef<string | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sideDirtyRef = useRef({
+    partnerNote: false,
+    activity: false,
+    intimacy: false,
+  });
+  const sideSyncQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
 
   const partnerNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -1608,284 +2149,453 @@ export default function LogPage() {
   const [generalNote, setGeneralNote] = useState("");
 
   useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  useEffect(() => {
     return () => {
-      if (partnerNoteTimerRef.current)
+      if (partnerNoteTimerRef.current) {
         clearTimeout(partnerNoteTimerRef.current);
-      if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
-      if (intimacyTimerRef.current) clearTimeout(intimacyTimerRef.current);
+        partnerNoteTimerRef.current = null;
+      }
+      if (activityTimerRef.current) {
+        clearTimeout(activityTimerRef.current);
+        activityTimerRef.current = null;
+      }
+      if (intimacyTimerRef.current) {
+        clearTimeout(intimacyTimerRef.current);
+        intimacyTimerRef.current = null;
+      }
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
     };
   }, []);
 
-  const syncPartnerNoteToDb = useCallback(
-    async (dateStr: string, noteContent: string) => {
-      if (!dateStr) return;
-      const cleanHtml = normalizeRichHtml(noteContent);
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-
-      saveLocalPartnerNote(user.id, dateStr, cleanHtml || "");
-
-      const { data: userNotes } = await supabase
-        .from("husband_notes")
-        .select("*")
-        .eq("user_id", user.id);
-
-      const existingRow = (userNotes || []).find(
-        (n: SupabaseFlexibleRow) => (n.date || n.entry_date || n.log_date) === dateStr,
-      );
-
-      if (cleanHtml) {
-        const timestamps = buildSyncTimestamps(existingRow);
-
-        if (existingRow?.id) {
-          await supabase
-            .from("husband_notes")
-            .update({
-              content: cleanHtml,
-              created_at: timestamps.created_at,
-              updated_at: timestamps.updated_at,
-            })
-            .eq("id", existingRow.id);
-        } else {
-          const { error: errDate } = await supabase
-            .from("husband_notes")
-            .insert([
-              {
-                user_id: user.id,
-                date: dateStr,
-                content: cleanHtml,
-                created_at: timestamps.created_at,
-                updated_at: timestamps.updated_at,
-              },
-            ]);
-
-          if (errDate) {
-            await supabase.from("husband_notes").insert([
-              {
-                user_id: user.id,
-                entry_date: dateStr,
-                content: cleanHtml,
-                created_at: timestamps.created_at,
-                updated_at: timestamps.updated_at,
-              },
-            ]);
-          }
+  const enqueueSideSync = useCallback(
+    (key: string, task: () => Promise<SideSyncResult>): Promise<SideSyncResult> => {
+      const prev = sideSyncQueueRef.current.get(key) || Promise.resolve();
+      const next = prev
+        .catch(() => {})
+        .then(task);
+      sideSyncQueueRef.current.set(key, next);
+      next.finally(() => {
+        if (sideSyncQueueRef.current.get(key) === next) {
+          sideSyncQueueRef.current.delete(key);
         }
-      } else if (existingRow?.id) {
-        await supabase.from("husband_notes").delete().eq("id", existingRow.id);
-      }
+      });
+      return next;
     },
-    [supabase],
+    [],
+  );
+
+  const syncPartnerNoteToDb = useCallback(
+    async (dateStr: string, noteContent: string): Promise<SideSyncResult> => {
+      if (!dateStr) return { ok: true };
+      return enqueueSideSync(`husband_notes:${dateStr}`, async () => {
+        try {
+          const cleanHtml = normalizeRichHtml(noteContent);
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          if (!user) return { ok: false, error: "Not authenticated" };
+
+          saveLocalPartnerNote(user.id, dateStr, cleanHtml || "");
+          if (typeof navigator !== "undefined" && !navigator.onLine) {
+            setSidePending(user.id, "husband_notes", dateStr, true);
+            return { ok: true, offline: true };
+          }
+
+          const { data: userNotes, error: readErr } = await supabase
+            .from("husband_notes")
+            .select("*")
+            .eq("user_id", user.id);
+
+          if (readErr) {
+            setSidePending(user.id, "husband_notes", dateStr, true);
+            return { ok: false, error: readErr.message };
+          }
+
+          const matchingRows = (userNotes || []).filter(
+            (n: SupabaseFlexibleRow) =>
+              (n.date || n.entry_date || n.log_date) === dateStr,
+          );
+
+          if (!cleanHtml) {
+            for (const row of matchingRows) {
+              if (row?.id) {
+                const { error: delErr } = await supabase
+                  .from("husband_notes")
+                  .delete()
+                  .eq("id", row.id);
+                if (delErr) {
+                  setSidePending(user.id, "husband_notes", dateStr, true);
+                  return { ok: false, error: delErr.message };
+                }
+              }
+            }
+            setSidePending(user.id, "husband_notes", dateStr, false);
+            return { ok: true };
+          }
+
+          const existingRow = matchingRows[0];
+          if (matchingRows.length > 1) {
+            for (const extraRow of matchingRows.slice(1)) {
+              if (extraRow?.id) {
+                await supabase
+                  .from("husband_notes")
+                  .delete()
+                  .eq("id", extraRow.id);
+              }
+            }
+          }
+
+          const timestamps = buildSyncTimestamps(existingRow);
+          if (existingRow?.id) {
+            const { error: updErr } = await supabase
+              .from("husband_notes")
+              .update({
+                content: cleanHtml,
+                created_at: timestamps.created_at,
+                updated_at: timestamps.updated_at,
+              })
+              .eq("id", existingRow.id);
+            if (updErr) {
+              setSidePending(user.id, "husband_notes", dateStr, true);
+              return { ok: false, error: updErr.message };
+            }
+          } else {
+            const { error: errDate } = await supabase
+              .from("husband_notes")
+              .insert([
+                {
+                  user_id: user.id,
+                  date: dateStr,
+                  content: cleanHtml,
+                  created_at: timestamps.created_at,
+                  updated_at: timestamps.updated_at,
+                },
+              ]);
+
+            if (errDate) {
+              const { error: errEntryDate } = await supabase
+                .from("husband_notes")
+                .insert([
+                  {
+                    user_id: user.id,
+                    entry_date: dateStr,
+                    content: cleanHtml,
+                    created_at: timestamps.created_at,
+                    updated_at: timestamps.updated_at,
+                  },
+                ]);
+              if (errEntryDate) {
+                setSidePending(user.id, "husband_notes", dateStr, true);
+                return { ok: false, error: errEntryDate.message };
+              }
+            }
+          }
+
+          setSidePending(user.id, "husband_notes", dateStr, false);
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Failed to save partner note",
+          };
+        }
+      });
+    },
+    [supabase, enqueueSideSync],
   );
 
   const syncActivityToDb = useCallback(
-    async (dateStr: string, record: LocalActivityRecord) => {
-      if (!dateStr) return;
+    async (
+      dateStr: string,
+      record: LocalActivityRecord,
+    ): Promise<SideSyncResult> => {
+      if (!dateStr) return { ok: true };
+      return enqueueSideSync(`activity_entries:${dateStr}`, async () => {
+        try {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          if (!user) return { ok: false, error: "Not authenticated" };
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
+          const trimmedDuration = record.duration.trim();
+          const numDuration = Number(trimmedDuration);
+          const parsedDuration =
+            trimmedDuration !== "" && Number.isFinite(numDuration)
+              ? Math.max(0, Math.round(numDuration))
+              : null;
 
-      const trimmedDuration = record.duration.trim();
-      const parsedDuration =
-        trimmedDuration !== "" && !Number.isNaN(Number(trimmedDuration))
-          ? Math.max(0, Math.round(Number(trimmedDuration)))
-          : null;
+          const hasData =
+            record.activities.length > 0 ||
+            parsedDuration !== null ||
+            record.intensity !== "";
 
-      const hasData =
-        record.activities.length > 0 ||
-        parsedDuration !== null ||
-        record.intensity !== "";
-
-      saveLocalActivity(user.id, dateStr, hasData ? record : null);
-
-      const { data: userActivities, error: readErr } = await supabase
-        .from("activity_entries")
-        .select("*")
-        .eq("user_id", user.id);
-
-      if (readErr) return;
-
-      const matchingRows = (userActivities || []).filter(
-        (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === dateStr,
-      );
-
-      if (!hasData) {
-        for (const row of matchingRows) {
-          if (row?.id) {
-            await supabase.from("activity_entries").delete().eq("id", row.id);
+          saveLocalActivity(
+            user.id,
+            dateStr,
+            hasData
+              ? {
+                  ...record,
+                  duration: parsedDuration !== null ? String(parsedDuration) : "",
+                }
+              : null,
+          );
+          if (typeof navigator !== "undefined" && !navigator.onLine) {
+            setSidePending(user.id, "activity_entries", dateStr, true);
+            return { ok: true, offline: true };
           }
-        }
-        return;
-      }
 
-      const activityText =
-        record.activities.length > 0
-          ? record.activities.join(", ")
-          : "Activity logged";
+          const { data: userActivities, error: readErr } = await supabase
+            .from("activity_entries")
+            .select("*")
+            .eq("user_id", user.id);
 
-      const existingRow = matchingRows[0];
+          if (readErr) {
+            setSidePending(user.id, "activity_entries", dateStr, true);
+            return { ok: false, error: readErr.message };
+          }
 
-   
-      if (matchingRows.length > 1) {
-        for (const extraRow of matchingRows.slice(1)) {
-          if (extraRow?.id) {
-            await supabase
+          const matchingRows = (userActivities || []).filter(
+            (row: SupabaseFlexibleRow) =>
+              (row.date || row.entry_date || row.log_date) === dateStr,
+          );
+
+          if (!hasData) {
+            for (const row of matchingRows) {
+              if (row?.id) {
+                const { error: delErr } = await supabase
+                  .from("activity_entries")
+                  .delete()
+                  .eq("id", row.id);
+                if (delErr) {
+                  setSidePending(user.id, "activity_entries", dateStr, true);
+                  return { ok: false, error: delErr.message };
+                }
+              }
+            }
+            setSidePending(user.id, "activity_entries", dateStr, false);
+            return { ok: true };
+          }
+
+          const activityText =
+            record.activities.length > 0
+              ? record.activities.join(", ")
+              : "Activity logged";
+
+          const existingRow = matchingRows[0];
+          if (matchingRows.length > 1) {
+            for (const extraRow of matchingRows.slice(1)) {
+              if (extraRow?.id) {
+                await supabase
+                  .from("activity_entries")
+                  .delete()
+                  .eq("id", extraRow.id);
+              }
+            }
+          }
+
+          if (existingRow?.id) {
+            const { error: updErr } = await supabase
               .from("activity_entries")
-              .delete()
-              .eq("id", extraRow.id);
+              .update({
+                activity_type: activityText,
+                duration_minutes: parsedDuration,
+                perceived_intensity: record.intensity || null,
+              })
+              .eq("id", existingRow.id);
+            if (updErr) {
+              setSidePending(user.id, "activity_entries", dateStr, true);
+              return { ok: false, error: updErr.message };
+            }
+          } else {
+            const nowIso = new Date().toISOString();
+            const { error: insertDateErr } = await supabase
+              .from("activity_entries")
+              .insert([
+                {
+                  user_id: user.id,
+                  date: dateStr,
+                  activity_type: activityText,
+                  duration_minutes: parsedDuration,
+                  perceived_intensity: record.intensity || null,
+                  created_at: nowIso,
+                },
+              ]);
+
+            if (insertDateErr) {
+              const { error: insertEntryErr } = await supabase
+                .from("activity_entries")
+                .insert([
+                  {
+                    user_id: user.id,
+                    entry_date: dateStr,
+                    activity_type: activityText,
+                    duration_minutes: parsedDuration,
+                    perceived_intensity: record.intensity || null,
+                    created_at: nowIso,
+                  },
+                ]);
+              if (insertEntryErr) {
+                setSidePending(user.id, "activity_entries", dateStr, true);
+                return { ok: false, error: insertEntryErr.message };
+              }
+            }
           }
-        }
-      }
 
-      if (existingRow?.id) {
-        await supabase
-          .from("activity_entries")
-          .update({
-            activity_type: activityText,
-            duration_minutes: parsedDuration,
-            perceived_intensity: record.intensity || null,
-          })
-          .eq("id", existingRow.id);
-      } else {
-        const nowIso = new Date().toISOString();
-        const { error: insertDateErr } = await supabase
-          .from("activity_entries")
-          .insert([
-            {
-              user_id: user.id,
-              date: dateStr,
-              activity_type: activityText,
-              duration_minutes: parsedDuration,
-              perceived_intensity: record.intensity || null,
-              created_at: nowIso,
-            },
-          ]);
-
-        if (insertDateErr) {
-          await supabase.from("activity_entries").insert([
-            {
-              user_id: user.id,
-              entry_date: dateStr,
-              activity_type: activityText,
-              duration_minutes: parsedDuration,
-              perceived_intensity: record.intensity || null,
-              created_at: nowIso,
-            },
-          ]);
+          setSidePending(user.id, "activity_entries", dateStr, false);
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Failed to save activity",
+          };
         }
-      }
+      });
     },
-    [supabase],
+    [supabase, enqueueSideSync],
   );
 
   const syncIntimacyToDb = useCallback(
-    async (dateStr: string, record: LocalIntimacyRecord) => {
-      if (!dateStr) return;
+    async (
+      dateStr: string,
+      record: LocalIntimacyRecord,
+    ): Promise<SideSyncResult> => {
+      if (!dateStr) return { ok: true };
+      return enqueueSideSync(`intimacy_entries:${dateStr}`, async () => {
+        try {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          if (!user) return { ok: false, error: "Not authenticated" };
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
+          const hasData =
+            record.activities.length > 0 ||
+            record.libido !== "" ||
+            record.orgasm !== null;
 
-      const hasData =
-        record.activities.length > 0 ||
-        record.libido !== "" ||
-        record.orgasm !== null;
-
-      saveLocalIntimacy(user.id, dateStr, hasData ? record : null);
-
-      const { data: allIntimacy, error: readErr } = await supabase
-        .from("intimacy_entries")
-        .select("*")
-        .eq("user_id", user.id);
-
-      if (readErr) return;
-
-      const matchingRows = (allIntimacy || []).filter(
-        (row: SupabaseFlexibleRow) => (row.entry_date || row.date || row.log_date) === dateStr,
-      );
-
-      if (!hasData) {
-        for (const row of matchingRows) {
-          if (row?.id) {
-            await supabase.from("intimacy_entries").delete().eq("id", row.id);
+          saveLocalIntimacy(user.id, dateStr, hasData ? record : null);
+          if (typeof navigator !== "undefined" && !navigator.onLine) {
+            setSidePending(user.id, "intimacy_entries", dateStr, true);
+            return { ok: true, offline: true };
           }
-        }
-        return;
-      }
 
-      const existingRow = matchingRows[0];
-
-      if (matchingRows.length > 1) {
-        for (const extraRow of matchingRows.slice(1)) {
-          if (extraRow?.id) {
-            await supabase
-              .from("intimacy_entries")
-              .delete()
-              .eq("id", extraRow.id);
-          }
-        }
-      }
-
-      const timestamps = buildSyncTimestamps(existingRow);
-
-     
-
-      const modernPayload = {
-        user_id: user.id,
-        entry_date: dateStr,
-        activities: record.activities,
-        libido_level: record.libido || null,
-        orgasm_reached: record.orgasm,
-        created_at: timestamps.created_at,
-        updated_at: timestamps.updated_at,
-      };
-
-  
-
-      const legacyPayload = {
-        user_id: user.id,
-        date: dateStr,
-        activity:
-          record.activities.length > 0
-            ? record.activities.join(", ")
-            : "Intimacy logged",
-        libido_intensity: record.libido || null,
-        notes:
-          record.orgasm !== null
-            ? JSON.stringify({ orgasm_reached: record.orgasm })
-            : null,
-        created_at: timestamps.created_at,
-      };
-
-      if (existingRow?.id) {
-        const { error: modernErr } = await supabase
-          .from("intimacy_entries")
-          .update(modernPayload)
-          .eq("id", existingRow.id);
-
-        if (modernErr) {
-          await supabase
+          const { data: allIntimacy, error: readErr } = await supabase
             .from("intimacy_entries")
-            .update(legacyPayload)
-            .eq("id", existingRow.id);
-        }
-      } else {
-        const { error: modernErr } = await supabase
-          .from("intimacy_entries")
-          .insert([modernPayload]);
+            .select("*")
+            .eq("user_id", user.id);
 
-        if (modernErr) {
-          await supabase.from("intimacy_entries").insert([legacyPayload]);
+          if (readErr) {
+            setSidePending(user.id, "intimacy_entries", dateStr, true);
+            return { ok: false, error: readErr.message };
+          }
+
+          const matchingRows = (allIntimacy || []).filter(
+            (row: SupabaseFlexibleRow) =>
+              (row.entry_date || row.date || row.log_date) === dateStr,
+          );
+
+          if (!hasData) {
+            for (const row of matchingRows) {
+              if (row?.id) {
+                const { error: delErr } = await supabase
+                  .from("intimacy_entries")
+                  .delete()
+                  .eq("id", row.id);
+                if (delErr) {
+                  setSidePending(user.id, "intimacy_entries", dateStr, true);
+                  return { ok: false, error: delErr.message };
+                }
+              }
+            }
+            setSidePending(user.id, "intimacy_entries", dateStr, false);
+            return { ok: true };
+          }
+
+          const existingRow = matchingRows[0];
+          if (matchingRows.length > 1) {
+            for (const extraRow of matchingRows.slice(1)) {
+              if (extraRow?.id) {
+                await supabase
+                  .from("intimacy_entries")
+                  .delete()
+                  .eq("id", extraRow.id);
+              }
+            }
+          }
+
+          const timestamps = buildSyncTimestamps(existingRow);
+          const modernPayload = {
+            user_id: user.id,
+            entry_date: dateStr,
+            activities: record.activities,
+            libido_level: record.libido || null,
+            orgasm_reached: record.orgasm,
+            created_at: timestamps.created_at,
+            updated_at: timestamps.updated_at,
+          };
+          const legacyPayload = {
+            user_id: user.id,
+            date: dateStr,
+            activity:
+              record.activities.length > 0
+                ? record.activities.join(", ")
+                : "Intimacy logged",
+            libido_intensity: record.libido || null,
+            notes:
+              record.orgasm !== null
+                ? JSON.stringify({ orgasm_reached: record.orgasm })
+                : null,
+            created_at: timestamps.created_at,
+          };
+
+          if (existingRow?.id) {
+            const { error: modernErr } = await supabase
+              .from("intimacy_entries")
+              .update(modernPayload)
+              .eq("id", existingRow.id);
+
+            if (modernErr) {
+              const { error: legacyErr } = await supabase
+                .from("intimacy_entries")
+                .update(legacyPayload)
+                .eq("id", existingRow.id);
+              if (legacyErr) {
+                setSidePending(user.id, "intimacy_entries", dateStr, true);
+                return { ok: false, error: legacyErr.message };
+              }
+            }
+          } else {
+            const { error: modernErr } = await supabase
+              .from("intimacy_entries")
+              .insert([modernPayload]);
+
+            if (modernErr) {
+              const { error: legacyErr } = await supabase
+                .from("intimacy_entries")
+                .insert([legacyPayload]);
+              if (legacyErr) {
+                setSidePending(user.id, "intimacy_entries", dateStr, true);
+                return { ok: false, error: legacyErr.message };
+              }
+            }
+          }
+
+          setSidePending(user.id, "intimacy_entries", dateStr, false);
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Failed to save intimacy entry",
+          };
         }
-      }
+      });
     },
-    [supabase],
+    [supabase, enqueueSideSync],
   );
 
   const applyRecordToState = useCallback((record: Record<string, unknown>) => {
@@ -1949,6 +2659,7 @@ export default function LogPage() {
 
   const resetForm = useCallback(() => {
     userEditedRef.current = false;
+    sideDirtyRef.current = { partnerNote: false, activity: false, intimacy: false };
     resetDailyLogFields();
     setIntimacyActs([]);
     setLibido("");
@@ -1967,6 +2678,8 @@ export default function LogPage() {
     conflict,
     saveEntry,
     triggerAutosave,
+    flushPendingAutosave,
+    cancelPendingAutosave,
     clearDraft,
     resolveKeepLocal,
     resolveKeepServer,
@@ -2044,14 +2757,17 @@ export default function LogPage() {
   const scheduleActivitySync = useCallback(
     (dateStr: string, nextRecord: LocalActivityRecord) => {
       if (!dateStr) return;
+      sideDirtyRef.current.activity = true;
       if (activeUserId && activeUserId !== "local-user") {
         saveLocalActivity(activeUserId, dateStr, nextRecord);
+        setSidePending(activeUserId, "activity_entries", dateStr, true);
       }
       if (activityTimerRef.current) {
         clearTimeout(activityTimerRef.current);
       }
       activityTimerRef.current = setTimeout(() => {
-        syncActivityToDb(dateStr, nextRecord);
+        activityTimerRef.current = null;
+        void syncActivityToDb(dateStr, nextRecord);
       }, 600);
     },
     [activeUserId, syncActivityToDb],
@@ -2060,14 +2776,17 @@ export default function LogPage() {
   const scheduleIntimacySync = useCallback(
     (dateStr: string, nextRecord: LocalIntimacyRecord) => {
       if (!dateStr) return;
+      sideDirtyRef.current.intimacy = true;
       if (activeUserId && activeUserId !== "local-user") {
         saveLocalIntimacy(activeUserId, dateStr, nextRecord);
+        setSidePending(activeUserId, "intimacy_entries", dateStr, true);
       }
       if (intimacyTimerRef.current) {
         clearTimeout(intimacyTimerRef.current);
       }
       intimacyTimerRef.current = setTimeout(() => {
-        syncIntimacyToDb(dateStr, nextRecord);
+        intimacyTimerRef.current = null;
+        void syncIntimacyToDb(dateStr, nextRecord);
       }, 600);
     },
     [activeUserId, syncIntimacyToDb],
@@ -2075,19 +2794,21 @@ export default function LogPage() {
 
   const handleHusbandNoteChange = (val: string) => {
     setHusbandNote(val);
+    sideDirtyRef.current.partnerNote = true;
     if (activeUserId && activeUserId !== "local-user" && selectedDate) {
       saveLocalPartnerNote(activeUserId, selectedDate, val);
+      setSidePending(activeUserId, "husband_notes", selectedDate, true);
     }
     if (partnerNoteTimerRef.current) {
       clearTimeout(partnerNoteTimerRef.current);
     }
     partnerNoteTimerRef.current = setTimeout(() => {
-      syncPartnerNoteToDb(selectedDate, val);
+      partnerNoteTimerRef.current = null;
+      void syncPartnerNoteToDb(selectedDate, val);
     }, 600);
   };
 
   const handleActivityToggle = (item: string) => {
-    markEdited();
     let nextActs: string[];
     if (item === "Didn't exercise") {
       nextActs = activityActs.includes(item) ? [] : ["Didn't exercise"];
@@ -2106,17 +2827,18 @@ export default function LogPage() {
   };
 
   const handleActivityDurationChange = (val: string) => {
-    markEdited();
-    setActivityDuration(val);
+    const num = Number(val);
+    const normalized =
+      val.trim() !== "" && Number.isFinite(num) && num < 0 ? "0" : val;
+    setActivityDuration(normalized);
     scheduleActivitySync(selectedDate, {
       activities: activityActs,
-      duration: val,
+      duration: normalized,
       intensity: activityIntensity,
     });
   };
 
   const handleActivityIntensityChange = (val: string) => {
-    markEdited();
     setActivityIntensity(val);
     scheduleActivitySync(selectedDate, {
       activities: activityActs,
@@ -2126,7 +2848,6 @@ export default function LogPage() {
   };
 
   const handleIntimacyActToggle = (item: string) => {
-    markEdited();
     let nextActs: string[];
     if (item === "Didn't have sex") {
       nextActs = intimacyActs.includes(item) ? [] : ["Didn't have sex"];
@@ -2145,7 +2866,6 @@ export default function LogPage() {
   };
 
   const handleLibidoToggle = (val: string) => {
-    markEdited();
     const nextLibido = val === libido ? "" : val;
     setLibido(nextLibido);
     scheduleIntimacySync(selectedDate, {
@@ -2156,7 +2876,6 @@ export default function LogPage() {
   };
 
   const handleOrgasmToggle = (val: boolean) => {
-    markEdited();
     const nextOrgasm = orgasm === val ? null : val;
     setOrgasm(nextOrgasm);
     scheduleIntimacySync(selectedDate, {
@@ -2167,18 +2886,19 @@ export default function LogPage() {
   };
 
   const flushPendingSideSaves = useCallback(async () => {
-    if (!selectedDate) return;
-    const pending: Promise<void>[] = [];
+    const dateToFlush = selectedDateRef.current;
+    if (!dateToFlush) return;
+    const pending: Promise<SideSyncResult>[] = [];
     if (partnerNoteTimerRef.current) {
       clearTimeout(partnerNoteTimerRef.current);
       partnerNoteTimerRef.current = null;
-      pending.push(syncPartnerNoteToDb(selectedDate, husbandNote));
+      pending.push(syncPartnerNoteToDb(dateToFlush, husbandNote));
     }
     if (activityTimerRef.current) {
       clearTimeout(activityTimerRef.current);
       activityTimerRef.current = null;
       pending.push(
-        syncActivityToDb(selectedDate, {
+        syncActivityToDb(dateToFlush, {
           activities: activityActs,
           duration: activityDuration,
           intensity: activityIntensity,
@@ -2189,7 +2909,7 @@ export default function LogPage() {
       clearTimeout(intimacyTimerRef.current);
       intimacyTimerRef.current = null;
       pending.push(
-        syncIntimacyToDb(selectedDate, {
+        syncIntimacyToDb(dateToFlush, {
           activities: intimacyActs,
           libido,
           orgasm,
@@ -2200,7 +2920,6 @@ export default function LogPage() {
       await Promise.all(pending);
     }
   }, [
-    selectedDate,
     husbandNote,
     activityActs,
     activityDuration,
@@ -2213,6 +2932,10 @@ export default function LogPage() {
     syncIntimacyToDb,
   ]);
 
+  const flushAllPendingSaves = useCallback(async () => {
+    await Promise.all([flushPendingAutosave(), flushPendingSideSaves()]);
+  }, [flushPendingAutosave, flushPendingSideSaves]);
+
   const fetchExistingLog = useCallback(
     async (dateToFetch: string) => {
       const seq = ++fetchSeqRef.current;
@@ -2220,8 +2943,6 @@ export default function LogPage() {
       setMessage("");
       userEditedRef.current = false;
       draftCreatedAtRef.current = null;
-
-   
 
       resetForm();
 
@@ -2232,14 +2953,15 @@ export default function LogPage() {
       if (seq !== fetchSeqRef.current) return;
 
       let foundSideData = false;
+      let hadFetchError = false;
 
       if (user) {
         setActiveUserId(user.id);
 
         const [
-          { data: allIntimacy },
-          { data: allActivities },
-          { data: allHNotes },
+          { data: allIntimacy, error: intimacyErr },
+          { data: allActivities, error: activityErr },
+          { data: allHNotes, error: hNotesErr },
         ] = await Promise.all([
           supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
           supabase.from("activity_entries").select("*").eq("user_id", user.id),
@@ -2253,7 +2975,35 @@ export default function LogPage() {
             (row.entry_date || row.date || row.log_date) === dateToFetch,
         );
         const localIntimacy = getLocalIntimacy(user.id, dateToFetch);
-        if (intimacyRows.length > 0) {
+        const intimacyPending = isSidePending(
+          user.id,
+          "intimacy_entries",
+          dateToFetch,
+        );
+        if (intimacyErr) {
+          hadFetchError = true;
+          if (localIntimacy) {
+            setIntimacyActs(
+              canonicalizeSelectionList(
+                parseStringArray(localIntimacy.activities),
+                INTIMACY_ACTS,
+              ),
+            );
+            setLibido(localIntimacy.libido);
+            setOrgasm(localIntimacy.orgasm);
+            foundSideData = true;
+          }
+        } else if (intimacyPending && localIntimacy) {
+          setIntimacyActs(
+            canonicalizeSelectionList(
+              parseStringArray(localIntimacy.activities),
+              INTIMACY_ACTS,
+            ),
+          );
+          setLibido(localIntimacy.libido);
+          setOrgasm(localIntimacy.orgasm);
+          foundSideData = true;
+        } else if (intimacyRows.length > 0) {
           const parsed = parseIntimacyRows(intimacyRows);
           setIntimacyActs(parsed.activities);
           setLibido(parsed.libido);
@@ -2266,16 +3016,9 @@ export default function LogPage() {
           ) {
             foundSideData = true;
           }
-        } else if (localIntimacy) {
-          setIntimacyActs(
-            canonicalizeSelectionList(
-              parseStringArray(localIntimacy.activities),
-              INTIMACY_ACTS,
-            ),
-          );
-          setLibido(localIntimacy.libido);
-          setOrgasm(localIntimacy.orgasm);
-          foundSideData = true;
+        } else {
+          // Server is authoritative when online with no pending local edits
+          saveLocalIntimacy(user.id, dateToFetch, null);
         }
 
         const activityRows = (allActivities || []).filter(
@@ -2283,8 +3026,35 @@ export default function LogPage() {
             (row.date || row.entry_date || row.log_date) === dateToFetch,
         );
         const localActivity = getLocalActivity(user.id, dateToFetch);
-
-        if (activityRows.length > 0) {
+        const activityPending = isSidePending(
+          user.id,
+          "activity_entries",
+          dateToFetch,
+        );
+        if (activityErr) {
+          hadFetchError = true;
+          if (localActivity) {
+            setActivityActs(
+              canonicalizeSelectionList(
+                parseStringArray(localActivity.activities),
+                ACTIVITIES,
+              ),
+            );
+            setActivityDuration(localActivity.duration);
+            setActivityIntensity(localActivity.intensity);
+            foundSideData = true;
+          }
+        } else if (activityPending && localActivity) {
+          setActivityActs(
+            canonicalizeSelectionList(
+              parseStringArray(localActivity.activities),
+              ACTIVITIES,
+            ),
+          );
+          setActivityDuration(localActivity.duration);
+          setActivityIntensity(localActivity.intensity);
+          foundSideData = true;
+        } else if (activityRows.length > 0) {
           const parsed = parseActivityRows(activityRows);
           setActivityActs(parsed.activities);
           setActivityDuration(parsed.duration);
@@ -2297,16 +3067,8 @@ export default function LogPage() {
           ) {
             foundSideData = true;
           }
-        } else if (localActivity) {
-          setActivityActs(
-            canonicalizeSelectionList(
-              parseStringArray(localActivity.activities),
-              ACTIVITIES,
-            ),
-          );
-          setActivityDuration(localActivity.duration);
-          setActivityIntensity(localActivity.intensity);
-          foundSideData = true;
+        } else {
+          saveLocalActivity(user.id, dateToFetch, null);
         }
 
         const hNote = (allHNotes || []).find(
@@ -2314,28 +3076,54 @@ export default function LogPage() {
             (row.date || row.entry_date || row.log_date) === dateToFetch,
         );
         const localPartnerText = getLocalPartnerNote(user.id, dateToFetch);
-        const resolvedPartnerNote = hNote?.content || localPartnerText || "";
-        setHusbandNote(resolvedPartnerNote);
-        if (stripHtmlToPlainText(resolvedPartnerNote)) {
-          foundSideData = true;
-          saveLocalPartnerNote(user.id, dateToFetch, resolvedPartnerNote);
+        const notePending = isSidePending(
+          user.id,
+          "husband_notes",
+          dateToFetch,
+        );
+        if (hNotesErr) {
+          hadFetchError = true;
+          setHusbandNote(localPartnerText || "");
+          if (stripHtmlToPlainText(localPartnerText || "")) {
+            foundSideData = true;
+          }
+        } else if (notePending && localPartnerText) {
+          setHusbandNote(localPartnerText);
+          if (stripHtmlToPlainText(localPartnerText)) {
+            foundSideData = true;
+          }
+        } else if (hNote?.content) {
+          setHusbandNote(hNote.content);
+          if (stripHtmlToPlainText(hNote.content)) {
+            foundSideData = true;
+            saveLocalPartnerNote(user.id, dateToFetch, hNote.content);
+          } else {
+            saveLocalPartnerNote(user.id, dateToFetch, "");
+          }
+        } else {
+          saveLocalPartnerNote(user.id, dateToFetch, "");
+          setHusbandNote("");
         }
       }
 
       try {
         const localDraft = await getLocalDraft(`daily_logs_${dateToFetch}`);
         if (seq !== fetchSeqRef.current) return;
-        if (localDraft && !localDraft.synced && localDraft.payload) {
+        const draftMatchesUser =
+          !user || !localDraft?.userId || localDraft.userId === user.id;
+        if (
+          localDraft &&
+          draftMatchesUser &&
+          !localDraft.synced &&
+          localDraft.payload
+        ) {
           applyRecordToState(localDraft.payload);
           setIsExistingLog(true);
           setLoading(false);
           return;
         }
-
       } catch {
-
         // Ignore IndexedDB lookup errors
-
       }
 
       if (!user) {
@@ -2345,7 +3133,7 @@ export default function LogPage() {
 
       // 5. Hydrate daily_logs from Supabase
 
-      const { data: logRows } = await supabase
+      const { data: logRows, error: logErr } = await supabase
         .from("daily_logs")
         .select("*")
         .eq("user_id", user.id)
@@ -2354,6 +3142,16 @@ export default function LogPage() {
         .limit(1);
 
       if (seq !== fetchSeqRef.current) return;
+
+      if (logErr) {
+        hadFetchError = true;
+        if (foundSideData) {
+          setIsExistingLog(true);
+        }
+        setMessage("Unable to load saved log from cloud. Please check your connection.");
+        setLoading(false);
+        return;
+      }
 
       const log = logRows?.[0];
 
@@ -2368,6 +3166,9 @@ export default function LogPage() {
         setIsExistingLog(false);
         resetForm();
       }
+      if (hadFetchError) {
+        setMessage("Some sections could not sync from cloud; showing local copies.");
+      }
       setLoading(false);
     },
     [supabase, applyRecordToState, resetDailyLogFields, resetForm],
@@ -2375,6 +3176,13 @@ export default function LogPage() {
 
   useEffect(() => {
     async function init() {
+      const params = new URLSearchParams(window.location.search);
+      const targetDate =
+        parseValidDateParam(params.get("date")) ||
+        format(new Date(), "yyyy-MM-dd");
+      selectedDateRef.current = targetDate;
+      setSelectedDate(targetDate);
+
       const {
         data: { user },
       } = await supabase.auth.getUser();
@@ -2385,232 +3193,312 @@ export default function LogPage() {
           .select("private_mode_enabled")
           .eq("id", user.id)
           .maybeSingle();
-        if (data?.private_mode_enabled) setIsPrivateMode(true);
+        setIsPrivateMode(Boolean(data?.private_mode_enabled));
+      } else {
+        setIsPrivateMode(false);
       }
 
-      const params = new URLSearchParams(window.location.search);
-      const urlDate = params.get("date");
-      const targetDate = urlDate || format(new Date(), "yyyy-MM-dd");
-      setSelectedDate(targetDate);
       fetchExistingLog(targetDate);
     }
     init();
   }, [supabase, fetchExistingLog]);
 
+  const navigateToDate = async (targetDate: string) => {
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+    pendingTargetDateRef.current = targetDate;
+    await flushAllPendingSaves();
+    if (pendingTargetDateRef.current !== targetDate) return;
+    pendingTargetDateRef.current = null;
+    selectedDateRef.current = targetDate;
+    setSelectedDate(targetDate);
+    fetchExistingLog(targetDate);
+  };
+
   const handleDateScroll = async (days: number) => {
-    if (!selectedDate) return;
-    await flushPendingSideSaves();
-    const newDate = format(addDays(parseISO(selectedDate), days), "yyyy-MM-dd");
-    setSelectedDate(newDate);
-    fetchExistingLog(newDate);
+    const baseDate = pendingTargetDateRef.current || selectedDateRef.current;
+    if (!baseDate) return;
+    const newDate = format(addDays(parseISO(baseDate), days), "yyyy-MM-dd");
+    await navigateToDate(newDate);
   };
 
   const handleDirectDateSelect = async (dateStr: string) => {
-    if (dateStr === selectedDate) return;
-    await flushPendingSideSaves();
-    setSelectedDate(dateStr);
-    fetchExistingLog(dateStr);
+    const valid = parseValidDateParam(dateStr);
+    if (!valid) return;
+    const currentTarget =
+      pendingTargetDateRef.current || selectedDateRef.current;
+    if (valid === currentTarget) return;
+    await navigateToDate(valid);
   };
 
   const handleJumpToToday = async () => {
-    await flushPendingSideSaves();
     const todayStr = format(new Date(), "yyyy-MM-dd");
-    setSelectedDate(todayStr);
-    fetchExistingLog(todayStr);
+    await navigateToDate(todayStr);
   };
 
   const sevenDayStrip = useMemo(() => {
     if (!selectedDate) return [];
     const base = parseISO(selectedDate);
+    if (Number.isNaN(base.getTime())) return [];
+    const todayStr = format(new Date(), "yyyy-MM-dd");
     return [-3, -2, -1, 0, 1, 2, 3].map((offset) => {
       const d = addDays(base, offset);
+      const dateStr = format(d, "yyyy-MM-dd");
       return {
-        dateStr: format(d, "yyyy-MM-dd"),
+        dateStr,
         dayShort: format(d, "EEE"),
         dayNum: format(d, "dd"),
         isSelected: offset === 0,
-        isToday: format(d, "yyyy-MM-dd") === format(new Date(), "yyyy-MM-dd"),
+        isToday: dateStr === todayStr,
       };
     });
   }, [selectedDate]);
 
   const handleCopyYesterday = async () => {
-    if (!selectedDate) return;
+    const copyDate = selectedDateRef.current;
+    if (!copyDate) return;
+    const copySeq = fetchSeqRef.current;
+    const isStale = () =>
+      fetchSeqRef.current !== copySeq || selectedDateRef.current !== copyDate;
+
     setLoading(true);
     setMessage("");
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (isStale()) return;
+      if (!user) {
+        setLoading(false);
+        return;
+      }
 
-    const yesterday = format(subDays(parseISO(selectedDate), 1), "yyyy-MM-dd");
+      const yesterday = format(subDays(parseISO(copyDate), 1), "yyyy-MM-dd");
 
-    const [
-      { data: logRows },
-      { data: allActivities },
-      { data: allIntimacy },
-      { data: allHNotes },
-    ] = await Promise.all([
-      supabase
-        .from("daily_logs")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("log_date", yesterday)
-        .order("updated_at", { ascending: false })
-        .limit(1),
-      supabase.from("activity_entries").select("*").eq("user_id", user.id),
-      supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
-      supabase.from("husband_notes").select("*").eq("user_id", user.id),
-    ]);
+      const [
+        { data: logRows },
+        { data: allActivities },
+        { data: allIntimacy },
+        { data: allHNotes },
+      ] = await Promise.all([
+        supabase
+          .from("daily_logs")
+          .select("*")
+          .eq("user_id", user.id)
+          .eq("log_date", yesterday)
+          .order("updated_at", { ascending: false })
+          .limit(1),
+        supabase.from("activity_entries").select("*").eq("user_id", user.id),
+        supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
+        supabase.from("husband_notes").select("*").eq("user_id", user.id),
+      ]);
 
-    let yLog: DailyLogRecord | null = (logRows?.[0] as DailyLogRecord | undefined) || null;
+      if (isStale()) return;
 
-    if (!yLog) {
-      try {
-        const yDraft = await getLocalDraft(`daily_logs_${yesterday}`);
-        if (yDraft?.payload) {
-          yLog = yDraft.payload as DailyLogRecord;
+      let yLog: DailyLogRecord | null =
+        (logRows?.[0] as DailyLogRecord | undefined) || null;
+
+      if (!yLog) {
+        try {
+          const yDraft = await getLocalDraft(`daily_logs_${yesterday}`);
+          if (isStale()) return;
+          if (
+            yDraft?.payload &&
+            (!yDraft.userId || yDraft.userId === user.id)
+          ) {
+            yLog = yDraft.payload as DailyLogRecord;
+          }
+        } catch {
+          // Ignore IndexedDB errors
         }
-      } catch {
-
-        // Ignore IndexedDB errors
-
       }
-    }
 
-    const yActivityRows = (allActivities || []).filter(
-      (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === yesterday,
-    );
-    const yActivity: LocalActivityRecord | null =
-      yActivityRows.length > 0
-        ? parseActivityRows(yActivityRows)
-        : getLocalActivity(user.id, yesterday);
-
-    const yIntimacyRows = (allIntimacy || []).filter(
-      (row: SupabaseFlexibleRow) => (row.entry_date || row.date || row.log_date) === yesterday,
-    );
-    const yIntimacy: LocalIntimacyRecord | null =
-      yIntimacyRows.length > 0
-        ? parseIntimacyRows(yIntimacyRows)
-        : getLocalIntimacy(user.id, yesterday);
-
-    const yHNoteRow = (allHNotes || []).find(
-      (row: SupabaseFlexibleRow) => (row.date || row.entry_date || row.log_date) === yesterday,
-    );
-    const yPartnerNote =
-      yHNoteRow?.content || getLocalPartnerNote(user.id, yesterday) || "";
-
-    const hasYActivity = Boolean(
-      yActivity &&
-      (yActivity.activities.length > 0 ||
-        yActivity.duration !== "" ||
-        yActivity.intensity !== ""),
-    );
-    const hasYIntimacy = Boolean(
-      yIntimacy &&
-      (yIntimacy.activities.length > 0 ||
-        yIntimacy.libido !== "" ||
-        yIntimacy.orgasm !== null),
-    );
-    const hasYPartnerNote = Boolean(
-      !isPrivateMode && stripHtmlToPlainText(yPartnerNote),
-    );
-
-    if (!yLog && !hasYActivity && !hasYIntimacy && !hasYPartnerNote) {
-      setMessage("No log found for yesterday.");
-      setLoading(false);
-      return;
-    }
-
-    markEdited();
-
-    const nextOpen: Record<string, boolean> = { ...openSections };
-
-    if (yLog) {
-
-      // Intentionally do NOT copy is_period_start / is_period_end so cycle boundaries stay accurate
-
-      setSelectedFlow(yLog.flow || "");
-      setIsSpotting(Boolean(yLog.is_spotting));
-      setPeriodColor({
-        name: yLog.period_color || "",
-        hex: yLog.period_color_hex || "",
-      });
-
-      const copiedMoods = canonicalizeSelectionList(
-        parseStringArray(yLog.mood),
-        MOODS,
-        ["Fine"],
+      const yActivityRows = (allActivities || []).filter(
+        (row: SupabaseFlexibleRow) =>
+          (row.date || row.entry_date || row.log_date) === yesterday,
       );
-      const copiedSymptoms = canonicalizeSelectionList(
-        parseStringArray(yLog.symptoms),
-        ALL_SYMPTOMS_FLAT,
-        ["None"],
+      const yActivity: LocalActivityRecord | null =
+        yActivityRows.length > 0
+          ? parseActivityRows(yActivityRows)
+          : getLocalActivity(user.id, yesterday);
+
+      const yIntimacyRows = (allIntimacy || []).filter(
+        (row: SupabaseFlexibleRow) =>
+          (row.entry_date || row.date || row.log_date) === yesterday,
       );
-      setSelectedMoods(copiedMoods);
-      setSelectedSymptoms(copiedSymptoms);
+      const yIntimacy: LocalIntimacyRecord | null =
+        yIntimacyRows.length > 0
+          ? parseIntimacyRows(yIntimacyRows)
+          : getLocalIntimacy(user.id, yesterday);
 
-      setDischargeType(yLog.discharge || "");
-      setDischargeConsistency(yLog.discharge_consistency || "");
-      setDischargeAmount(yLog.discharge_amount || "");
-      setDischargeOdor(yLog.discharge_odor || "");
+      const yHNoteRow = (allHNotes || []).find(
+        (row: SupabaseFlexibleRow) =>
+          (row.date || row.entry_date || row.log_date) === yesterday,
+      );
+      const yPartnerNote =
+        yHNoteRow?.content || getLocalPartnerNote(user.id, yesterday) || "";
 
-      setCravingText(yLog.cravings || "");
-      setWhatYouNeed(yLog.what_you_need_note || "");
-      setGeneralNote(yLog.note || "");
+      const hasYActivity = Boolean(
+        yActivity &&
+        (yActivity.activities.length > 0 ||
+          yActivity.duration !== "" ||
+          yActivity.intensity !== ""),
+      );
+      const hasYIntimacy = Boolean(
+        yIntimacy &&
+        (yIntimacy.activities.length > 0 ||
+          yIntimacy.libido !== "" ||
+          yIntimacy.orgasm !== null),
+      );
+      const hasYPartnerNote = Boolean(
+        !isPrivateMode && stripHtmlToPlainText(yPartnerNote),
+      );
 
-      if (yLog.flow || yLog.is_spotting || yLog.period_color)
-        nextOpen.period = true;
-      if (copiedMoods.length > 0) nextOpen.moods = true;
-      if (copiedSymptoms.length > 0) nextOpen.symptoms = true;
-      if (
-        yLog.discharge ||
-        yLog.discharge_consistency ||
-        yLog.discharge_amount ||
-        yLog.discharge_odor
-      ) {
-        nextOpen.discharge = true;
+      if (!yLog && !hasYActivity && !hasYIntimacy && !hasYPartnerNote) {
+        setMessage("No log found for yesterday.");
+        setLoading(false);
+        return;
       }
-      if (stripHtmlToPlainText(yLog.cravings || "")) nextOpen.cravings = true;
-      if (
-        stripHtmlToPlainText(yLog.what_you_need_note || "") ||
-        stripHtmlToPlainText(yLog.note || "")
-      ) {
+
+      const nextOpen: Record<string, boolean> = { ...openSections };
+      const failedSections: string[] = [];
+
+      if (yLog) {
+        // Intentionally do NOT copy is_period_start / is_period_end so cycle boundaries stay accurate
+        let copiedFlow = yLog.flow || "";
+        let copiedSpotting = Boolean(yLog.is_spotting);
+        if (copiedSpotting && !copiedFlow) {
+          copiedFlow = "Spotting";
+        } else if (copiedFlow && copiedFlow !== "Spotting") {
+          copiedSpotting = false;
+        }
+
+        const copiedMoods = canonicalizeSelectionList(
+          parseStringArray(yLog.mood),
+          MOODS,
+          ["Fine"],
+        );
+        const copiedSymptoms = canonicalizeSelectionList(
+          parseStringArray(yLog.symptoms),
+          ALL_SYMPTOMS_FLAT,
+          ["None"],
+        );
+
+        setSelectedFlow(copiedFlow);
+        setIsSpotting(copiedSpotting);
+        setPeriodColor({
+          name: yLog.period_color || "",
+          hex: yLog.period_color_hex || "",
+        });
+        setSelectedMoods(copiedMoods);
+        setSelectedSymptoms(copiedSymptoms);
+        setDischargeType(yLog.discharge || "");
+        setDischargeConsistency(yLog.discharge_consistency || "");
+        setDischargeAmount(yLog.discharge_amount || "");
+        setDischargeOdor(yLog.discharge_odor || "");
+        setCravingText(yLog.cravings || "");
+        setWhatYouNeed(yLog.what_you_need_note || "");
+        setGeneralNote(yLog.note || "");
+
+        const timestamps = buildSyncTimestamps({
+          created_at: currentRecordCreatedAt || draftCreatedAtRef.current,
+          updated_at: currentRecordUpdatedAt,
+        });
+        if (!draftCreatedAtRef.current) {
+          draftCreatedAtRef.current = timestamps.created_at;
+        }
+
+        const copiedPayload = {
+          is_period_start: isPeriodStart,
+          is_period_end: isPeriodEnd,
+          is_spotting: copiedSpotting,
+          flow: copiedFlow || null,
+          period_color: yLog.period_color || null,
+          period_color_hex: yLog.period_color_hex || null,
+          mood: copiedMoods.length > 0 ? copiedMoods.join(", ") : null,
+          symptoms: copiedSymptoms,
+          discharge: yLog.discharge || null,
+          discharge_consistency: yLog.discharge_consistency || null,
+          discharge_amount: yLog.discharge_amount || null,
+          discharge_odor: yLog.discharge_odor || null,
+          cravings: normalizeRichHtml(yLog.cravings || ""),
+          what_you_need_note: normalizeRichHtml(yLog.what_you_need_note || ""),
+          note: normalizeRichHtml(yLog.note || ""),
+          created_at: timestamps.created_at,
+          updated_at: timestamps.updated_at,
+        };
+
+        const ok = await saveEntry(
+          copiedPayload,
+          typeof navigator === "undefined" ? true : navigator.onLine,
+        );
+        if (isStale()) return;
+        if (!ok) failedSections.push("daily log");
+
+        if (copiedFlow || copiedSpotting || yLog.period_color)
+          nextOpen.period = true;
+        if (copiedMoods.length > 0) nextOpen.moods = true;
+        if (copiedSymptoms.length > 0) nextOpen.symptoms = true;
+        if (
+          yLog.discharge ||
+          yLog.discharge_consistency ||
+          yLog.discharge_amount ||
+          yLog.discharge_odor
+        ) {
+          nextOpen.discharge = true;
+        }
+        if (stripHtmlToPlainText(yLog.cravings || "")) nextOpen.cravings = true;
+        if (
+          stripHtmlToPlainText(yLog.what_you_need_note || "") ||
+          stripHtmlToPlainText(yLog.note || "")
+        ) {
+          nextOpen.notes = true;
+        }
+      }
+
+      if (hasYActivity && yActivity) {
+        setActivityActs(yActivity.activities);
+        setActivityDuration(yActivity.duration);
+        setActivityIntensity(yActivity.intensity);
+        nextOpen.activity = true;
+        const res = await syncActivityToDb(copyDate, yActivity);
+        if (isStale()) return;
+        if (!res.ok) failedSections.push("activity");
+      }
+
+      if (hasYIntimacy && yIntimacy) {
+        setIntimacyActs(yIntimacy.activities);
+        setLibido(yIntimacy.libido);
+        setOrgasm(yIntimacy.orgasm);
+        nextOpen.intimacy = true;
+        const res = await syncIntimacyToDb(copyDate, yIntimacy);
+        if (isStale()) return;
+        if (!res.ok) failedSections.push("intimacy");
+      }
+
+      if (hasYPartnerNote) {
+        setHusbandNote(yPartnerNote);
         nextOpen.notes = true;
+        const res = await syncPartnerNoteToDb(copyDate, yPartnerNote);
+        if (isStale()) return;
+        if (!res.ok) failedSections.push("partner note");
+      }
+
+      setIsExistingLog(true);
+      setOpenSections(nextOpen);
+      setMessage(
+        failedSections.length > 0
+          ? `Copied yesterday's log locally, but failed to sync: ${failedSections.join(", ")}.`
+          : "Yesterday's full log copied across all sections and saved. ✨",
+      );
+    } finally {
+      if (!isStale()) {
+        setLoading(false);
       }
     }
-
-    if (hasYActivity && yActivity) {
-      setActivityActs(yActivity.activities);
-      setActivityDuration(yActivity.duration);
-      setActivityIntensity(yActivity.intensity);
-      nextOpen.activity = true;
-      await syncActivityToDb(selectedDate, yActivity);
-    }
-
-    if (hasYIntimacy && yIntimacy) {
-      setIntimacyActs(yIntimacy.activities);
-      setLibido(yIntimacy.libido);
-      setOrgasm(yIntimacy.orgasm);
-      nextOpen.intimacy = true;
-      await syncIntimacyToDb(selectedDate, yIntimacy);
-    }
-
-    if (hasYPartnerNote) {
-      setHusbandNote(yPartnerNote);
-      nextOpen.notes = true;
-      await syncPartnerNoteToDb(selectedDate, yPartnerNote);
-    }
-
-    setOpenSections(nextOpen);
-    setMessage(
-      "Yesterday's full log copied across all sections and autosaved. ✨",
-    );
-    setLoading(false);
   };
 
   const toggleSection = (section: string) =>
@@ -2664,76 +3552,160 @@ export default function LogPage() {
       )
     )
       return;
+    const targetDate = selectedDateRef.current;
+    if (!targetDate) return;
+
     setLoading(true);
-    if (partnerNoteTimerRef.current) clearTimeout(partnerNoteTimerRef.current);
-    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
-    if (intimacyTimerRef.current) clearTimeout(intimacyTimerRef.current);
+    setMessage("");
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+    if (partnerNoteTimerRef.current) {
+      clearTimeout(partnerNoteTimerRef.current);
+      partnerNoteTimerRef.current = null;
+    }
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+    }
+    if (intimacyTimerRef.current) {
+      clearTimeout(intimacyTimerRef.current);
+      intimacyTimerRef.current = null;
+    }
+    cancelPendingAutosave();
+    sideDirtyRef.current = { partnerNote: false, activity: false, intimacy: false };
 
-    await clearDraft();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      saveLocalPartnerNote(user.id, selectedDate, "");
-      saveLocalActivity(user.id, selectedDate, null);
-      saveLocalIntimacy(user.id, selectedDate, null);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        setMessage("Unable to delete: please sign in again.");
+        return;
+      }
 
-      await supabase
+      const deleteErrors: string[] = [];
+
+      const { error: dailyErr } = await supabase
         .from("daily_logs")
         .delete()
         .eq("user_id", user.id)
-        .eq("log_date", selectedDate);
+        .eq("log_date", targetDate);
+      if (dailyErr) deleteErrors.push("daily log");
 
       const [
-        { data: allIntimacy },
-        { data: allActivities },
-        { data: allNotes },
+        { data: allIntimacy, error: intReadErr },
+        { data: allActivities, error: actReadErr },
+        { data: allNotes, error: noteReadErr },
       ] = await Promise.all([
         supabase.from("intimacy_entries").select("*").eq("user_id", user.id),
         supabase.from("activity_entries").select("*").eq("user_id", user.id),
         supabase.from("husband_notes").select("*").eq("user_id", user.id),
       ]);
 
-      for (const row of allIntimacy || []) {
-        if (
-          (row.entry_date || row.date || row.log_date) === selectedDate &&
-          row.id
-        ) {
-          await supabase.from("intimacy_entries").delete().eq("id", row.id);
+      if (intReadErr) {
+        deleteErrors.push("intimacy");
+      } else {
+        for (const row of allIntimacy || []) {
+          if (
+            (row.entry_date || row.date || row.log_date) === targetDate &&
+            row.id
+          ) {
+            const { error } = await supabase
+              .from("intimacy_entries")
+              .delete()
+              .eq("id", row.id);
+            if (error) deleteErrors.push("intimacy");
+          }
         }
       }
 
-      for (const row of allActivities || []) {
-        if (
-          (row.date || row.entry_date || row.log_date) === selectedDate &&
-          row.id
-        ) {
-          await supabase.from("activity_entries").delete().eq("id", row.id);
+      if (actReadErr) {
+        deleteErrors.push("activity");
+      } else {
+        for (const row of allActivities || []) {
+          if (
+            (row.date || row.entry_date || row.log_date) === targetDate &&
+            row.id
+          ) {
+            const { error } = await supabase
+              .from("activity_entries")
+              .delete()
+              .eq("id", row.id);
+            if (error) deleteErrors.push("activity");
+          }
         }
       }
 
-      for (const row of allNotes || []) {
-        if (
-          (row.date || row.entry_date || row.log_date) === selectedDate &&
-          row.id
-        ) {
-          await supabase.from("husband_notes").delete().eq("id", row.id);
+      if (noteReadErr) {
+        deleteErrors.push("partner note");
+      } else {
+        for (const row of allNotes || []) {
+          if (
+            (row.date || row.entry_date || row.log_date) === targetDate &&
+            row.id
+          ) {
+            const { error } = await supabase
+              .from("husband_notes")
+              .delete()
+              .eq("id", row.id);
+            if (error) deleteErrors.push("partner note");
+          }
         }
       }
+
+      if (deleteErrors.length > 0) {
+        const uniqueErrs = Array.from(new Set(deleteErrors));
+        setMessage(
+          `Could not fully delete: ${uniqueErrs.join(", ")}. Please check your connection and try again.`,
+        );
+        return;
+      }
+
+      await clearDraft();
+      saveLocalPartnerNote(user.id, targetDate, "");
+      saveLocalActivity(user.id, targetDate, null);
+      saveLocalIntimacy(user.id, targetDate, null);
+      setSidePending(user.id, "husband_notes", targetDate, false);
+      setSidePending(user.id, "activity_entries", targetDate, false);
+      setSidePending(user.id, "intimacy_entries", targetDate, false);
 
       setMessage("Log deleted successfully. ✨");
       setIsExistingLog(false);
       resetForm();
       router.refresh();
-      setTimeout(() => router.push("/calendar"), 800);
+      redirectTimerRef.current = setTimeout(() => {
+        redirectTimerRef.current = null;
+        router.push("/calendar");
+      }, 800);
+    } catch (err) {
+      setMessage(
+        `Error deleting log: ${err instanceof Error ? err.message : "Please try again."}`,
+      );
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetDate = selectedDateRef.current;
+    if (!targetDate) return;
+
     setLoading(true);
     setMessage("");
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+
+    const needPartnerSync =
+      sideDirtyRef.current.partnerNote || Boolean(partnerNoteTimerRef.current);
+    const needActivitySync =
+      sideDirtyRef.current.activity || Boolean(activityTimerRef.current);
+    const needIntimacySync =
+      sideDirtyRef.current.intimacy || Boolean(intimacyTimerRef.current);
 
     if (partnerNoteTimerRef.current) {
       clearTimeout(partnerNoteTimerRef.current);
@@ -2748,47 +3720,94 @@ export default function LogPage() {
       intimacyTimerRef.current = null;
     }
 
-    const success = await saveEntry(generatePayload(), true);
+    try {
+      const success = await saveEntry(generatePayload(), true);
 
-    await Promise.all([
-      syncPartnerNoteToDb(selectedDate, husbandNote),
-      syncActivityToDb(selectedDate, {
-        activities: activityActs,
-        duration: activityDuration,
-        intensity: activityIntensity,
-      }),
-      syncIntimacyToDb(selectedDate, {
-        activities: intimacyActs,
-        libido,
-        orgasm,
-      }),
-    ]);
+      const sideResults = await Promise.all([
+        needPartnerSync
+          ? syncPartnerNoteToDb(targetDate, husbandNote).then((r) => ({
+              label: "partner note",
+              res: r,
+            }))
+          : Promise.resolve({
+              label: "partner note",
+              res: { ok: true } as SideSyncResult,
+            }),
+        needActivitySync
+          ? syncActivityToDb(targetDate, {
+              activities: activityActs,
+              duration: activityDuration,
+              intensity: activityIntensity,
+            }).then((r) => ({ label: "activity", res: r }))
+          : Promise.resolve({
+              label: "activity",
+              res: { ok: true } as SideSyncResult,
+            }),
+        needIntimacySync
+          ? syncIntimacyToDb(targetDate, {
+              activities: intimacyActs,
+              libido,
+              orgasm,
+            }).then((r) => ({ label: "intimacy", res: r }))
+          : Promise.resolve({
+              label: "intimacy",
+              res: { ok: true } as SideSyncResult,
+            }),
+      ]);
 
-    if (success && !isOnline) {
-      setMessage("Saved safely to device! Will sync when reconnected.");
-    } else if (!success && conflict) {
-      setMessage("Conflict detected. Please resolve above.");
-    } else if (!success) {
+      const failedSides: string[] = [];
+      for (const item of sideResults) {
+        if (!item.res.ok) {
+          failedSides.push(item.label);
+        } else if (!item.res.offline) {
+          if (item.label === "partner note") sideDirtyRef.current.partnerNote = false;
+          if (item.label === "activity") sideDirtyRef.current.activity = false;
+          if (item.label === "intimacy") sideDirtyRef.current.intimacy = false;
+        }
+      }
+
+      if (success && !isOnline) {
+        setMessage("Saved safely to device! Will sync when reconnected.");
+      } else if (!success && conflict) {
+        setMessage("Conflict detected. Please resolve above.");
+      } else if (!success) {
+        setMessage(
+          `Error syncing to cloud: ${syncError || "Please check your connection."}`,
+        );
+      } else if (failedSides.length > 0) {
+        setMessage(
+          `Daily log saved, but failed to sync: ${failedSides.join(", ")}. Local copy preserved.`,
+        );
+      } else {
+        userEditedRef.current = false;
+        setMessage(
+          isExistingLog
+            ? "MoonDay log updated successfully! ✨"
+            : "MoonDay log saved successfully! ✨",
+        );
+        setIsExistingLog(true);
+        router.refresh();
+        redirectTimerRef.current = setTimeout(() => {
+          redirectTimerRef.current = null;
+          router.push("/calendar");
+        }, 800);
+      }
+    } catch (err) {
       setMessage(
-        `Error syncing to cloud: ${syncError || "Please check your connection."}`,
+        `Error saving log: ${err instanceof Error ? err.message : "Please try again."}`,
       );
-    } else {
-      userEditedRef.current = false;
-      setMessage(
-        isExistingLog
-          ? "MoonDay log updated successfully! ✨"
-          : "MoonDay log saved successfully! ✨",
-      );
-      setIsExistingLog(true);
-      router.refresh();
-      setTimeout(() => router.push("/calendar"), 800);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
+  const parsedSelectedDate = selectedDate ? parseISO(selectedDate) : null;
+  const hasValidSelectedDate = Boolean(
+    parsedSelectedDate && !Number.isNaN(parsedSelectedDate.getTime()),
+  );
   const isTodaySelected =
-    selectedDate &&
-    format(parseISO(selectedDate), "yyyy-MM-dd") ===
+    hasValidSelectedDate &&
+    format(parsedSelectedDate!, "yyyy-MM-dd") ===
       format(new Date(), "yyyy-MM-dd");
 
   const periodSummaryBadge = [
@@ -2836,13 +3855,19 @@ export default function LogPage() {
     : safeSymptomList.length > 0
       ? `${safeSymptomList.length} logged`
       : undefined;
+  const safeActivityDuration = (() => {
+    const trimmed = activityDuration.trim();
+    if (!trimmed) return "";
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? String(Math.max(0, Math.round(n))) : "";
+  })();
   const activitySummaryBadge = [
     safeActivityList.includes("Didn't exercise")
       ? "Didn't exercise"
       : safeActivityList.length > 0
         ? `${safeActivityList.length} selected`
         : null,
-    activityDuration.trim() ? `${activityDuration.trim()}m` : null,
+    safeActivityDuration ? `${safeActivityDuration}m` : null,
     activityIntensity || null,
   ]
     .filter(Boolean)
@@ -2916,8 +3941,8 @@ export default function LogPage() {
             <div className="flex items-center justify-center gap-2">
               <CalendarIcon className="w-4 h-4 text-[#d990a8] shrink-0" />
               <h3 className="text-[15px] sm:text-[17px] font-bold text-ink tracking-tight tabular-nums group-hover:text-[#a55f78] transition-colors">
-                {selectedDate
-                  ? format(parseISO(selectedDate), "EEEE, MMMM do, yyyy")
+                {hasValidSelectedDate
+                  ? format(parsedSelectedDate!, "EEEE, MMMM do, yyyy")
                   : "Loading..."}
               </h3>
             </div>
@@ -3227,11 +4252,11 @@ export default function LogPage() {
               <div className="pb-3 border-b border-line/60">
                 <Chip
                   label="Everything is fine"
-                  selected={selectedMoods.includes("Fine")}
+                  selected={safeMoodList.includes("Fine")}
                   onClick={() => {
                     markEdited();
                     setSelectedMoods(
-                      selectedMoods.includes("Fine") ? [] : ["Fine"],
+                      safeMoodList.includes("Fine") ? [] : ["Fine"],
                     );
                   }}
                 />
@@ -3241,9 +4266,9 @@ export default function LogPage() {
                   <Chip
                     key={m}
                     label={m}
-                    selected={selectedMoods.includes(m)}
+                    selected={safeMoodList.includes(m)}
                     onClick={() => {
-                      const current = selectedMoods.filter((x) => x !== "Fine");
+                      const current = safeMoodList.filter((x) => x !== "Fine");
                       toggleArrayItem(m, current, setSelectedMoods);
                     }}
                   />
@@ -3761,7 +4786,6 @@ export default function LogPage() {
                   <RichTextEditor
                     value={husbandNote}
                     onChange={(html) => {
-                      markEdited();
                       handleHusbandNoteChange(html);
                     }}
                     placeholder="Share how you're feeling or how your partner can support you..."

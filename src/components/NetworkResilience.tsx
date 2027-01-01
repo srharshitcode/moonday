@@ -58,7 +58,14 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
 
   const effectiveKey = draftKeySuffix || date || "default";
   const draftId = `${table}_${effectiveKey}`;
+  const activeDraftIdRef = useRef<string>(draftId);
+  useEffect(() => {
+    activeDraftIdRef.current = draftId;
+  }, [draftId]);
   const debounceTimer = useRef<NodeJS.Timeout | null>(null);
+  const pendingSaveRef = useRef<{ payload: T; syncToCloud: boolean } | null>(
+    null,
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -107,7 +114,9 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
   const clearDraft = useCallback(async () => {
     if (debounceTimer.current) {
       clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
     }
+    pendingSaveRef.current = null;
     setIsDirty(false);
     setConflict(null);
     setSyncError(null);
@@ -115,18 +124,30 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
     setStatus("idle");
   }, [draftId]);
 
+  const cancelPendingAutosave = useCallback(() => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+    pendingSaveRef.current = null;
+    setIsDirty(false);
+  }, []);
+
   const saveEntry = useCallback(
     async (payload: T, syncImmediately = true): Promise<boolean> => {
       if (!date) return false;
+      const targetDraftId = draftId;
       if (debounceTimer.current) {
         clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
       }
+      pendingSaveRef.current = null;
 
       setStatus("saving-draft");
       setSyncError(null);
 
       const draft: OfflineDraft<T> = {
-        id: draftId,
+        id: targetDraftId,
         userId: userId || "local-user",
         date,
         table,
@@ -141,47 +162,58 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
 
       try {
         await saveLocalDraft(draft);
-        setIsDirty(false);
-        const timeStr = new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        setLastSavedAt(timeStr);
+        const isCurrent = () => activeDraftIdRef.current === targetDraftId;
+        if (isCurrent()) {
+          setIsDirty(false);
+          const timeStr = new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          setLastSavedAt(timeStr);
+        }
 
         if (!navigator.onLine) {
-          setStatus("offline-queued");
+          if (isCurrent()) setStatus("offline-queued");
           return true;
         }
 
         if (!syncImmediately) {
-          setStatus("draft-saved");
+          if (isCurrent()) setStatus("draft-saved");
           return true;
         }
 
-        setStatus("syncing");
+        if (isCurrent()) setStatus("syncing");
         // Force overwrite when user explicitly saves or autosaves from active session
         const result = await syncDraftToSupabase(draft, true);
 
         if (result.status === "synced") {
-          if (result.serverUpdatedAt) {
-            latestBaseUpdatedAtRef.current = result.serverUpdatedAt;
+          if (isCurrent()) {
+            if (result.serverUpdatedAt) {
+              latestBaseUpdatedAtRef.current = result.serverUpdatedAt;
+            }
+            setConflict(null);
+            setSyncError(null);
+            setStatus("synced");
           }
-          setConflict(null);
-          setSyncError(null);
-          setStatus("synced");
           return true;
         } else if (result.status === "conflict" && result.conflict) {
-          setConflict(result.conflict);
-          setStatus("conflict");
+          if (isCurrent()) {
+            setConflict(result.conflict);
+            setStatus("conflict");
+          }
           return false;
         } else {
-          setSyncError(result.errorMessage || "Failed to sync with database");
-          setStatus("error");
+          if (isCurrent()) {
+            setSyncError(result.errorMessage || "Failed to sync with database");
+            setStatus("error");
+          }
           return false;
         }
       } catch (err: unknown) {
-        setSyncError(err instanceof Error ? err.message : "Save failed");
-        setStatus("error");
+        if (activeDraftIdRef.current === targetDraftId) {
+          setSyncError(err instanceof Error ? err.message : "Save failed");
+          setStatus("error");
+        }
         return false;
       }
     },
@@ -190,6 +222,7 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
 
   const triggerAutosave = useCallback(
     (payload: T, syncToCloud = true) => {
+      pendingSaveRef.current = { payload, syncToCloud };
       setIsDirty(true);
       setStatus("saving-draft");
 
@@ -198,11 +231,24 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
       }
 
       debounceTimer.current = setTimeout(() => {
+        debounceTimer.current = null;
+        pendingSaveRef.current = null;
         saveEntry(payload, syncToCloud && navigator.onLine);
       }, 1000);
     },
     [saveEntry],
   );
+
+  const flushPendingAutosave = useCallback(async (): Promise<boolean> => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    if (!pending) return true;
+    return saveEntry(pending.payload, pending.syncToCloud && navigator.onLine);
+  }, [saveEntry]);
 
   useEffect(() => {
     if (!isOnline || !userId || userId === "local-user") return;
@@ -274,6 +320,8 @@ export function useOfflineResilience<T extends Record<string, unknown>>({
     conflict,
     saveEntry,
     triggerAutosave,
+    flushPendingAutosave,
+    cancelPendingAutosave,
     checkExistingDraft,
     clearDraft,
     resolveKeepLocal,
